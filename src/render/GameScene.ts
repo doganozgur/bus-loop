@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildDockRoute } from '../engine/collision';
 import { GameEngine } from '../engine/gameEngine';
 import {
+  FEEDER_ROW_SPACING,
   LANE_GATE_Z,
   LANE_X,
   PASSENGER_LANE_SPACING,
@@ -85,6 +86,7 @@ interface HoppingPassenger {
 interface ManagedPassenger {
   mesh: THREE.Group;
   color: GameColor;
+  origIdx: number;
   targetX: number;
   targetZ: number;
   phaseOffset: number;
@@ -154,6 +156,7 @@ export class GameScene {
   private beltVisuals: BeltSlotVisual[] = [];
   private loopWalkerGroup = new THREE.Group();
   private loopScrollDist = 0;
+  private feederRefillCooldown = 0;
   private laneGateIndicators: THREE.Mesh[] = [];
   private activeLaneIndex: 0 | 1 | 2 | null = 0;
   private activeDrives: AnimatedDrive[] = [];
@@ -320,6 +323,7 @@ export class GameScene {
     this.managedLanes = [[], [], []];
     this.beltVisuals = [];
     this.loopScrollDist = 0;
+    this.feederRefillCooldown = 0;
     this.laneGateIndicators = [];
     this.activeLaneIndex = engine.getActiveLaneIndex();
     this.swayingTrees = [];
@@ -418,7 +422,7 @@ export class GameScene {
       const rampPts = sampleFeederRampTrack(laneIdx, 46);
       for (const pt of rampPts) {
         const curbDisc = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.66, 0.68, 0.06, 14),
+          new THREE.CylinderGeometry(1.04, 1.06, 0.06, 18),
           curbMat
         );
         curbDisc.position.set(pt.x, 0.0, pt.z);
@@ -426,7 +430,7 @@ export class GameScene {
         this.environmentGroup.add(curbDisc);
 
         const innerDisc = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.54, 0.54, 0.08, 14),
+          new THREE.CylinderGeometry(0.92, 0.92, 0.08, 18),
           trackMat
         );
         innerDisc.position.set(pt.x, 0.012, pt.z);
@@ -832,10 +836,11 @@ export class GameScene {
         });
       }
 
-      // 2. Place remaining incoming crowd in the 3 top feeder lanes
+      // 2. Place remaining incoming crowd in the 3 top feeder lanes (4-abreast rows)
       for (const li of [0, 1, 2] as const) {
         const laneQueue = feederLanes[li];
-        const positions = sampleTopFeederPositions(li, laneQueue.length);
+        const consumed = engine.laneConsumed[li];
+        const positions = sampleTopFeederPositions(li, laneQueue.length, FEEDER_ROW_SPACING, consumed);
         for (let i = 0; i < positions.length; i++) {
           const pMesh = createPassengerMesh(laneQueue[i]);
           pMesh.position.set(positions[i].x, 0.06, positions[i].z);
@@ -843,6 +848,7 @@ export class GameScene {
           this.managedLanes[li].push({
             mesh: pMesh,
             color: laneQueue[i],
+            origIdx: consumed + i,
             targetX: positions[i].x,
             targetZ: positions[i].z,
             phaseOffset: li * 1.7 + i * 0.45,
@@ -876,38 +882,27 @@ export class GameScene {
       }
     }
 
-    // Smooth downward advance in each of the 3 top incoming feeder lanes
+    // Clean column-stable update in each of the 3 top incoming feeder lanes:
+    // Front row drains 4 -> 3 -> 2 -> 1 -> 0 with zero sideways zig-zagging;
+    // when a full row clears, every row behind glides straight forward in its own column!
     for (const li of [0, 1, 2] as const) {
       const laneQueue = feederLanes[li];
-      const positions = sampleTopFeederPositions(li, laneQueue.length);
+      const consumed = engine.laneConsumed[li];
+      const positions = sampleTopFeederPositions(li, laneQueue.length, FEEDER_ROW_SPACING, consumed);
       const managed = this.managedLanes[li];
 
-      if (managed.length > 0 && laneQueue.length === managed.length - 1) {
+      // Pop any front passengers that have already entered the ∞ loop
+      while (managed.length > 0 && managed[0].origIdx < consumed) {
         const removed = managed.shift()!;
         this.passengerGroup.remove(removed.mesh);
-      } else if (
-        managed.length === positions.length &&
-        positions.length > 0 &&
-        managed[0].color !== laneQueue[0]
-      ) {
-        const removed = managed.shift()!;
-        this.passengerGroup.remove(removed.mesh);
-        const tailIdx = positions.length - 1;
-        const tailMesh = createPassengerMesh(laneQueue[tailIdx]);
-        tailMesh.position.set(
-          positions[tailIdx].x,
-          0.06,
-          positions[tailIdx].z - PASSENGER_LANE_SPACING
-        );
-        this.passengerGroup.add(tailMesh);
-        managed.push({
-          mesh: tailMesh,
-          color: laneQueue[tailIdx],
-          targetX: positions[tailIdx].x,
-          targetZ: positions[tailIdx].z,
-          phaseOffset: Math.random() * Math.PI * 2,
-        });
-      } else if (managed.length !== positions.length) {
+      }
+
+      // Check if colors still match (e.g. Arrange booster may have reordered the queue)
+      const colorsAligned =
+        managed.length <= positions.length &&
+        managed.every((m, idx) => m.origIdx === consumed + idx && m.color === laneQueue[idx]);
+
+      if (!colorsAligned) {
         for (const m of managed) this.passengerGroup.remove(m.mesh);
         managed.length = 0;
         for (let i = 0; i < positions.length; i++) {
@@ -917,16 +912,37 @@ export class GameScene {
           managed.push({
             mesh: pMesh,
             color: laneQueue[i],
+            origIdx: consumed + i,
             targetX: positions[i].x,
             targetZ: positions[i].z,
             phaseOffset: li * 1.7 + i * 0.45,
           });
         }
-      }
+      } else {
+        // Append any newly visible tail passengers at the back of the feeder road
+        for (let i = managed.length; i < positions.length; i++) {
+          const tailMesh = createPassengerMesh(laneQueue[i]);
+          tailMesh.position.set(
+            positions[i].x,
+            0.06,
+            positions[i].z - FEEDER_ROW_SPACING
+          );
+          this.passengerGroup.add(tailMesh);
+          managed.push({
+            mesh: tailMesh,
+            color: laneQueue[i],
+            origIdx: consumed + i,
+            targetX: positions[i].x,
+            targetZ: positions[i].z,
+            phaseOffset: li * 1.7 + (consumed + i) * 0.45,
+          });
+        }
 
-      for (let i = 0; i < managed.length && i < positions.length; i++) {
-        managed[i].targetX = positions[i].x;
-        managed[i].targetZ = positions[i].z;
+        // Update targets cleanly (unchanged while front row drains; straight forward step on full row clear)
+        for (let i = 0; i < managed.length && i < positions.length; i++) {
+          managed[i].targetX = positions[i].x;
+          managed[i].targetZ = positions[i].z;
+        }
       }
     }
   }
@@ -1262,34 +1278,35 @@ export class GameScene {
       }
     }
 
-    // 2. Revolving ∞ belt slots move continuously; empty gaps refill when passing under the active top feeder road!
+    // 2. Revolving ∞ belt slots move continuously; empty gaps refill ONE BY ONE (left-to-right) when passing under the active top feeder road!
     if (this.beltVisuals.length > 0) {
       this.loopScrollDist += dt * 2.35;
+      if (this.feederRefillCooldown > 0) {
+        this.feederRefillCooldown = Math.max(0, this.feederRefillCooldown - dt);
+      }
       const feederEntries: readonly Vec2[] = [
         { x: -3.1, z: -5.0 }, // Left road junction
         { x: 0, z: -4.15 },   // Center road junction
         { x: 3.1, z: -5.0 },  // Right road junction
       ];
       let anyRefilled = false;
+      let bestGap: { slot: BeltSlotVisual; dist: number } | null = null;
 
       for (const b of this.beltVisuals) {
         const { pos } = sampleInfinityLoopAt(b.baseDistance + this.loopScrollDist);
 
         if (b.mesh) {
           if (b.entryAnim) {
-            // Smoothly run & hop down from the active top feeder road into the revolving ∞ belt slot!
+            // Clean, subtle step down from the front of the active feeder road onto the revolving ∞ belt
             b.entryAnim.elapsed += dt;
             const t = Math.min(b.entryAnim.elapsed / b.entryAnim.duration, 1);
-            const ease = 1 - Math.pow(1 - t, 3);
+            const ease = 1 - Math.pow(1 - t, 2);
             const targetX = pos.x;
             const targetZ = pos.z + 0.16;
             b.mesh.position.x = b.entryAnim.startX + (targetX - b.entryAnim.startX) * ease;
             b.mesh.position.z = b.entryAnim.startZ + (targetZ - b.entryAnim.startZ) * ease;
-            b.mesh.position.y = 0.04 + Math.sin(t * Math.PI) * 0.72;
-            const popScale = 1 + Math.sin(t * Math.PI) * 0.22;
-            b.mesh.scale.setScalar(popScale);
+            b.mesh.position.y = 0.04 + Math.sin(t * Math.PI) * 0.18;
             if (t >= 1) {
-              b.mesh.scale.setScalar(1);
               b.entryAnim = undefined;
             }
           } else {
@@ -1300,28 +1317,39 @@ export class GameScene {
               0.04 + Math.abs(Math.sin(this.elapsedTotal * 12 + b.phaseOffset)) * 0.09;
             b.mesh.rotation.z = Math.sin(this.elapsedTotal * 12 + b.phaseOffset) * 0.08;
           }
-        } else if (this.engineRef && this.activeLaneIndex !== null) {
-          // Empty gap! Check if this gap has revolved right under the active top feeder road
+        } else if (
+          this.engineRef &&
+          this.activeLaneIndex !== null &&
+          this.feederRefillCooldown <= 0
+        ) {
+          // Find the single empty gap closest to the active feeder mouth (strictly 1 passenger per tick!)
           const entry = feederEntries[this.activeLaneIndex];
-          if (Math.hypot(pos.x - entry.x, pos.z - entry.z) < 0.85) {
-            const refilled = this.engineRef.refillBeltSlot(b.slotIndex);
-            if (refilled) {
-              anyRefilled = true;
-              // Record exact spawn origin on the top feeder road so syncPassengers animates the pour-in!
-              const topOrigin = sampleTopFeederPositions(refilled.fromLane, 1)[0] ?? entry;
-              b.entryAnim = {
-                startX: topOrigin.x,
-                startZ: topOrigin.z,
-                elapsed: 0,
-                duration: 0.26,
-              };
-              this.spawnSparks(entry.x, 0.55, entry.z, COLOR_PALETTE[refilled.color].hex, 4);
-              const ind = this.laneGateIndicators[refilled.fromLane];
-              if (ind) {
-                ind.scale.setScalar(1.42);
-              }
-            }
+          const d = Math.hypot(pos.x - entry.x, pos.z - entry.z);
+          if (d < 0.72 && (!bestGap || d < bestGap.dist)) {
+            bestGap = { slot: b, dist: d };
           }
+        }
+      }
+
+      if (bestGap && this.engineRef && this.activeLaneIndex !== null) {
+        const laneIdx = this.activeLaneIndex;
+        const entry = feederEntries[laneIdx];
+        const frontBeforePop = this.managedLanes[laneIdx][0];
+        const refilled = this.engineRef.refillBeltSlot(bestGap.slot.slotIndex);
+        if (refilled) {
+          anyRefilled = true;
+          // If the full 4-passenger front row just cleared, give a brief pause so the next row visibly glides forward first
+          const rowJustCleared = this.engineRef.laneConsumed[refilled.fromLane] % 4 === 0;
+          this.feederRefillCooldown = rowJustCleared ? 0.24 : 0.13;
+
+          const startX = frontBeforePop ? frontBeforePop.mesh.position.x : entry.x;
+          const startZ = frontBeforePop ? frontBeforePop.mesh.position.z : entry.z;
+          bestGap.slot.entryAnim = {
+            startX,
+            startZ,
+            elapsed: 0,
+            duration: 0.18,
+          };
         }
       }
 

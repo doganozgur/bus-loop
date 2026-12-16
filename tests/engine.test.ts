@@ -114,10 +114,29 @@ describe('Bus Loop Rush Core Engine', () => {
 
     const allPts = [
       ...loopPts,
-      ...sampleTopFeederPositions(0, 10),
-      ...sampleTopFeederPositions(1, 10),
-      ...sampleTopFeederPositions(2, 10),
+      ...sampleTopFeederPositions(0, 24),
+      ...sampleTopFeederPositions(1, 24),
+      ...sampleTopFeederPositions(2, 24),
     ];
+
+    // Verify 4-abreast rows: first 4 passengers in center lane share the same row Z and span 4 distinct X columns
+    const centerRow = sampleTopFeederPositions(1, 8);
+    expect(centerRow.length).toBe(8);
+    expect(Math.abs(centerRow[0].z - centerRow[3].z)).toBeLessThan(0.01);
+    expect(centerRow[3].x - centerRow[0].x).toBeGreaterThan(1.0);
+    expect(centerRow[0].z - centerRow[4].z).toBeGreaterThan(0.35);
+
+    // After 1 passenger pours out (consumedCount=1), remaining front-row passengers stay in their exact columns (no zig-zag!)
+    const afterOne = sampleTopFeederPositions(1, 7, undefined, 1);
+    expect(afterOne[0].x).toBeCloseTo(centerRow[1].x, 4);
+    expect(afterOne[0].z).toBeCloseTo(centerRow[1].z, 4);
+    expect(afterOne[3].x).toBeCloseTo(centerRow[4].x, 4);
+    expect(afterOne[3].z).toBeCloseTo(centerRow[4].z, 4);
+
+    // After full row of 4 clears (consumedCount=4), row 1 advances straight forward to row 0 keeping exact column X
+    const afterFour = sampleTopFeederPositions(1, 4, undefined, 4);
+    expect(afterFour[0].x).toBeCloseTo(centerRow[0].x, 4);
+    expect(afterFour[0].z).toBeCloseTo(centerRow[0].z, 4);
 
     for (let i = 0; i < allPts.length; i++) {
       for (let j = i + 1; j < allPts.length; j++) {

@@ -43,6 +43,8 @@ export class GameEngine {
   public beltSlots: (GameColor | null)[] = [];
   /** Remaining incoming passengers in the 3 top feeder lanes (0=Left, 1=Center, 2=Right) */
   public lanes: [GameColor[], GameColor[], GameColor[]] = [[], [], []];
+  /** Count of passengers already poured from each top feeder lane (keeps 4-abreast columns stable) */
+  public laneConsumed: [number, number, number] = [0, 0, 0];
   public passengerQueue: GameColor[] = [];
   public phase: GamePhase = 'playing';
   public vipModeActive = false;
@@ -109,6 +111,7 @@ export class GameEngine {
     this.beltSlots = fullQueue.slice(0, beltCap);
     const incoming = fullQueue.slice(beltCap);
     this.lanes = splitIntoThreeLanes(incoming);
+    this.laneConsumed = [0, 0, 0];
     this.syncFlatQueue();
   }
 
@@ -150,6 +153,7 @@ export class GameEngine {
     if (activeLane === null) return null;
 
     const color = this.lanes[activeLane].shift()!;
+    this.laneConsumed[activeLane] += 1;
     this.beltSlots[slotIndex] = color;
     this.syncFlatQueue();
     return { color, fromLane: activeLane };

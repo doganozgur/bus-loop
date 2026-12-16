@@ -253,6 +253,18 @@ export const FEEDER_ENTRY_Z = -5.0;
 /** Exact tight crowd spacing between passengers in each top feeder lane. */
 export const PASSENGER_LANE_SPACING = 0.46;
 
+/** Number of passengers standing side-by-side (4 abreast) in each of the 3 top feeder roads. */
+export const FEEDER_COLS = 4;
+
+/** Lateral shoulder-to-shoulder spacing across the 4 columns in a feeder road. */
+export const FEEDER_COL_SPACING = 0.38;
+
+/** Forward/backward spacing between consecutive 4-passenger rows in a feeder road. */
+export const FEEDER_ROW_SPACING = 0.42;
+
+/** Max visible rows per top feeder road (fills past top of screen while keeping 60 FPS on mobile). */
+export const FEEDER_MAX_VISIBLE_ROWS = 18;
+
 /** Dense crowd slots around the ∞ loop (shoulder-to-shoulder lively crowd). */
 export const LOOP_VISIBLE_SLOTS = 52;
 
@@ -364,22 +376,50 @@ export function sampleInfinityQueuePositions(
 }
 
 /**
- * Computes exact equal-distance world XZ positions for incoming passengers
- * descending from the top of the screen along the sweeping curved ramp into the ∞ loop.
- * Starts cleanly above the ∞ junction (`startOffset = 0.9`) so nobody overlaps the loop!
+ * Computes exact 4-abreast (4 side-by-side per row) world XZ positions for incoming
+ * passengers descending from the top of the screen along each widened sweeping feeder road.
+ * Using `consumedCount`, each passenger stays in their own fixed column while the front row
+ * drains 4 -> 3 -> 2 -> 1 -> 0; once a full row clears, all rows behind glide straight forward
+ * in unison with zero sideways zig-zagging.
  */
 export function sampleTopFeederPositions(
   laneIndex: 0 | 1 | 2,
   count: number,
-  spacing = PASSENGER_LANE_SPACING
+  rowSpacing = FEEDER_ROW_SPACING,
+  consumedCount = 0
 ): Vec2[] {
   const table = getFeederTable(laneIndex);
-  const startOffset = 0.9;
+  const startOffset = laneIndex === 1 ? 1.15 : 1.0;
+  const maxVisible = Math.min(count, FEEDER_MAX_VISIBLE_ROWS * FEEDER_COLS);
+  const baseRow = Math.floor(consumedCount / FEEDER_COLS);
   const out: Vec2[] = [];
-  for (let i = 0; i < count; i++) {
-    const d = startOffset + i * spacing;
+
+  for (let i = 0; i < maxVisible; i++) {
+    const origIdx = consumedCount + i;
+    const row = Math.floor(origIdx / FEEDER_COLS) - baseRow;
+    const col = origIdx % FEEDER_COLS;
+    const d = startOffset + row * rowSpacing;
     if (d > table.totalLen) break;
-    out.push(sampleAtDistance(table, d));
+
+    const center = sampleAtDistance(table, d);
+    // Compute unit tangent pointing downward toward the ∞ loop (decreasing d)
+    const pAhead = sampleAtDistance(table, Math.max(0, d - 0.15));
+    const pBehind = sampleAtDistance(table, Math.min(table.totalLen, d + 0.15));
+    const dx = pAhead.x - pBehind.x;
+    const dz = pAhead.z - pBehind.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const tx = dx / len;
+    const tz = dz / len;
+
+    // Rightward perpendicular normal across the feeder road
+    const nx = tz;
+    const nz = -tx;
+    const lateral = (col - (FEEDER_COLS - 1) / 2) * FEEDER_COL_SPACING;
+
+    out.push({
+      x: center.x + nx * lateral,
+      z: center.z + nz * lateral,
+    });
   }
   return out;
 }
