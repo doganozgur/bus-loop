@@ -13,6 +13,7 @@ import {
   EscapeCheckResult,
   GameColor,
   GamePhase,
+  getDifficultyFactor,
   getScaledVehicleSpecs,
   getVehicleScaleForCount,
   LevelDef,
@@ -108,7 +109,11 @@ export class GameEngine {
 
     const fullQueue = generatePassengerQueueForWaves(
       rawWaves,
-      level.passengerSeed ?? level.id * 9973
+      level.passengerSeed ?? level.id * 9973,
+      {
+        difficulty: getDifficultyFactor(level.id),
+        vehicleScale,
+      }
     );
 
     // Pack the 4-abreast revolving round belt tightly, then split remaining incoming passengers 1/3 Left, 1/3 Center, 1/3 Right

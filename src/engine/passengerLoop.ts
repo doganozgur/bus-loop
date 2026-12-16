@@ -1,5 +1,12 @@
 import { checkVehicleEscape } from './collision';
-import { GameColor, LoopShape, Vec2, VEHICLE_SPECS, VehicleDef, VehicleState } from './types';
+import {
+  GameColor,
+  getScaledVehicleSpecs,
+  LoopShape,
+  Vec2,
+  VehicleDef,
+  VehicleState,
+} from './types';
 
 /** Deterministic PRNG (Mulberry32) */
 export function createRng(seed: number): () => number {
@@ -13,18 +20,31 @@ export function createRng(seed: number): () => number {
   };
 }
 
+export interface PassengerQueueOptions {
+  /** Proportional level difficulty in [0, 1] controlling wave chunkiness and buried-color pressure */
+  difficulty?: number;
+  /** Vehicle scale multiplier so extraction simulation matches the actual parking lot OBBs */
+  vehicleScale?: number;
+}
+
 /**
  * Generates a guaranteed-solvable passenger queue for a level by simulating
- * a valid vehicle extraction order and grouping passengers into chunky color blocks
- * with mild strategic interleaving.
+ * a valid vehicle extraction order, grouping passengers into chunky color waves,
+ * and applying difficulty-scaled "buried color" shifts (pulling inner-layer colors
+ * ahead of outer blockers within a safe <4-slot window so the player must clear
+ * gatekeepers strategically without ever making the level unsolvable).
  */
 export function generatePassengerQueue(
   vehicles: VehicleDef[],
-  seed = 1337
+  seed = 1337,
+  options: PassengerQueueOptions = {}
 ): GameColor[] {
   const rng = createRng(seed);
+  const difficulty = Math.max(0, Math.min(1, options.difficulty ?? 0.2));
+  const vehicleScale = options.vehicleScale ?? 1;
+
   const sim: VehicleState[] = vehicles.map((v) => {
-    const spec = VEHICLE_SPECS[v.size];
+    const spec = getScaledVehicleSpecs(v.size, vehicleScale);
     return {
       ...v,
       capacity: spec.capacity,
@@ -36,8 +56,9 @@ export function generatePassengerQueue(
     };
   });
 
-  const extractionOrder: VehicleState[] = [];
+  const extractionOrder: { vehicle: VehicleState; layer: number }[] = [];
   let guard = 0;
+  let currentLayer = 0;
 
   while (extractionOrder.length < sim.length && guard < sim.length * 4) {
     guard++;
@@ -48,7 +69,7 @@ export function generatePassengerQueue(
       const remaining = sim.filter((v) => v.status === 'parked');
       for (const r of remaining) {
         r.status = 'departed';
-        extractionOrder.push(r);
+        extractionOrder.push({ vehicle: r, layer: currentLayer });
       }
       break;
     }
@@ -56,23 +77,51 @@ export function generatePassengerQueue(
     const pickIdx = Math.floor(rng() * escapable.length);
     const chosen = escapable[pickIdx];
     chosen.status = 'departed';
-    extractionOrder.push(chosen);
+    extractionOrder.push({ vehicle: chosen, layer: currentLayer });
+    if (escapable.length <= 2) currentLayer++;
   }
 
-  // Break large 16/24/40 capacities into vibrant 8-passenger color bands in extraction order
+  // Strategic "Buried Color" ordering: pull inner-layer vehicles' passenger waves slightly ahead
+  // of outer blocking vehicles (strictly bounded by maxShift <= 1..2 so 4 standard dock slots
+  // can ALWAYS park the blocker(s) and solve the level with zero boosters).
+  const ordered = [...extractionOrder];
+  if (difficulty >= 0.12 && ordered.length >= 4) {
+    const swapProb = Math.min(0.65, 0.22 + difficulty * 0.55);
+    const maxLookahead = difficulty >= 0.28 ? 2 : 1;
+    let i = 0;
+    while (i < ordered.length - 1) {
+      const step = maxLookahead === 2 && i + 2 < ordered.length && rng() < difficulty * 0.65 ? 2 : 1;
+      const a = ordered[i];
+      const b = ordered[i + step];
+      if (a.vehicle.color !== b.vehicle.color && rng() < swapProb) {
+        ordered[i] = b;
+        ordered[i + step] = a;
+        i += step + 1;
+      } else {
+        i += 1;
+      }
+    }
+  }
+
+  // Scale wave chunkiness with difficulty:
+  // - Early levels (diff < 0.15): 16-passenger bands for forgiving boarding
+  // - Mid levels (Lv 6+, diff >= 0.25): 24-passenger chunky waves
+  // - Hard levels (diff >= 0.5): full 40-passenger solid color waves that punish wrong dock picks
+  const maxChunk = difficulty < 0.15 ? 16 : difficulty < 0.45 ? 24 : 40;
   const blocks: { color: GameColor; count: number }[] = [];
-  for (const v of extractionOrder) {
-    let rem = v.capacity;
+  for (const entry of ordered) {
+    let rem = entry.vehicle.capacity;
     while (rem > 0) {
-      const chunk = Math.min(8, rem);
-      blocks.push({ color: v.color, count: chunk });
+      const chunk = Math.min(maxChunk, rem);
+      blocks.push({ color: entry.vehicle.color, count: chunk });
       rem -= chunk;
     }
   }
 
-  // Mild adjacent swap within safe local window so colors interleave cleanly without burying any car
+  // Light local interleaving only on early levels; high levels keep solid chunky waves
+  const interleaveProb = Math.max(0.08, 0.28 - difficulty * 0.22);
   for (let i = 0; i < blocks.length - 1; i++) {
-    if (rng() < 0.3 && blocks[i].color !== blocks[i + 1].color) {
+    if (rng() < interleaveProb && blocks[i].color !== blocks[i + 1].color) {
       const tmp = blocks[i];
       blocks[i] = blocks[i + 1];
       blocks[i + 1] = tmp;
@@ -95,11 +144,12 @@ export function generatePassengerQueue(
  */
 export function generatePassengerQueueForWaves(
   waves: VehicleDef[][],
-  seed = 1337
+  seed = 1337,
+  options: PassengerQueueOptions = {}
 ): GameColor[] {
   const full: GameColor[] = [];
   for (let w = 0; w < waves.length; w++) {
-    const waveQueue = generatePassengerQueue(waves[w], seed + w * 997);
+    const waveQueue = generatePassengerQueue(waves[w], seed + w * 997, options);
     for (let i = 0; i < waveQueue.length; i++) {
       full.push(waveQueue[i]);
     }

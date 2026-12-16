@@ -6,7 +6,11 @@ import {
   sampleTopFeederPositions,
 } from '../src/engine/passengerLoop';
 import { verifyLevelSolvable } from '../src/engine/solver';
-import { getScaledVehicleSpecs, getVehicleScaleForCount } from '../src/engine/types';
+import {
+  getDifficultyFactor,
+  getScaledVehicleSpecs,
+  getVehicleScaleForCount,
+} from '../src/engine/types';
 import {
   fitsSafeViewportBounds,
   getLevelById,
@@ -314,6 +318,32 @@ describe('Bus Loop Rush Core Engine', () => {
         }
       }
     }
+  });
+
+  it('scales difficulty proportionally from Level 1 to 200 with high strategic pressure by Level 6', () => {
+    expect(getDifficultyFactor(1)).toBe(0);
+    expect(getDifficultyFactor(6)).toBeGreaterThan(getDifficultyFactor(2));
+    expect(getDifficultyFactor(15)).toBeGreaterThan(getDifficultyFactor(6));
+    expect(getDifficultyFactor(50)).toBeGreaterThan(getDifficultyFactor(15));
+    expect(getDifficultyFactor(200)).toBe(1);
+
+    const lv6 = getLevelById(6);
+    const lv6Colors = new Set(lv6.vehicles.map((v) => v.color));
+    expect(lv6Colors.size).toBe(7);
+
+    const comp6 = measureLabyrinthComplexity(lv6.vehicles, lv6.vehicleScale);
+    expect(comp6.acyclic).toBe(true);
+    expect(comp6.peelLayers).toBeGreaterThanOrEqual(4);
+
+    // Verify chunky color waves on Level 6 (first continuous color run >= 16 passengers)
+    const eng6 = new GameEngine(lv6);
+    const firstColor = eng6.passengerQueue[0];
+    let runLen = 0;
+    for (const c of eng6.passengerQueue) {
+      if (c === firstColor) runLen++;
+      else break;
+    }
+    expect(runLen).toBeGreaterThanOrEqual(16);
   });
 
   it('verifies all 20 levels are 100% solvable without boosters', () => {

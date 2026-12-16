@@ -54,8 +54,8 @@ export const VEHICLE_SPECS: Record<VehicleSize, VehicleDimensions> = {
 export function getVehicleScaleForCount(vehicleCount: number): number {
   const minCount = 24;
   const maxCount = 70;
-  const maxScale = 1.14;
-  const minScale = 0.72;
+  const maxScale = 1.34;
+  const minScale = 0.84;
 
   if (vehicleCount <= minCount) return maxScale;
   if (vehicleCount >= maxCount) return minScale;
@@ -74,6 +74,20 @@ export function getScaledVehicleSpecs(
     width: Number((base.width * scale).toFixed(4)),
     capacity: base.capacity,
   };
+}
+
+/**
+ * Smooth, monotonically increasing difficulty factor in [0, 1] across Levels 1..200:
+ * - Level 1: 0.00 (accessible onboarding)
+ * - Level 6: ~0.30 (7 colors, 4-5 peel layers, chunky color waves, buried-color mismatches)
+ * - Level 20: ~0.65 (deep gatekeeper chains, high slot pressure)
+ * - Level 200: 1.00 (maximum multi-layer challenge)
+ */
+export function getDifficultyFactor(levelId: number): number {
+  const lv = Math.max(1, levelId);
+  const early = Math.pow(Math.min(1, (lv - 1) / 28), 0.58);
+  const late = Math.min(1, (lv - 1) / 199);
+  return Number((early * 0.78 + late * 0.22).toFixed(3));
 }
 
 export interface ColorPaletteEntry {

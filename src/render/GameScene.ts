@@ -135,8 +135,8 @@ export interface SceneCallbacks {
 const DOCK_Z = -0.35;
 
 export function getDockSlotPosition(index: number): Vec2 {
-  const spacing = 1.22;
-  const startX = -4.27;
+  const spacing = 1.4;
+  const startX = -4.9;
   return { x: startX + index * spacing, z: DOCK_Z };
 }
 
@@ -268,13 +268,12 @@ export class GameScene {
 
     this.camera.aspect = aspect;
     if (aspect < 0.72) {
-      const distScale = 0.585 / Math.max(aspect, 0.42);
-      this.camera.position.set(0, 23.8 * distScale, 8.8 * distScale);
-      this.camera.lookAt(0, 0, 2.0);
+      const distScale = 0.62 / Math.max(aspect, 0.42);
+      this.camera.position.set(0, 28 * distScale, 13.5 * distScale);
     } else {
-      this.camera.position.set(0, 22.2, 9.6);
-      this.camera.lookAt(0, 0, 2.0);
+      this.camera.position.set(0, 27.5, 13.5);
     }
+    this.camera.lookAt(0, 0, 2.15);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   };
@@ -615,7 +614,7 @@ export class GameScene {
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       const plane = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.06, 1.58),
+        new THREE.PlaneGeometry(1.18, 1.68),
         new THREE.MeshBasicMaterial({ map: tex, transparent: true })
       );
       plane.rotation.x = -Math.PI / 2;

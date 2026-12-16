@@ -2,6 +2,7 @@ import { checkTwoVehiclesOverlap, checkVehicleEscape } from '../engine/collision
 import { createRng } from '../engine/passengerLoop';
 import {
   GameColor,
+  getDifficultyFactor,
   getScaledVehicleSpecs,
   getVehicleScaleForCount,
   LevelDef,
@@ -43,11 +44,11 @@ export function fitsSafeViewportBounds(
   ];
 
   const minZ = 1.2 + margin;
-  const maxZ = 7.15 - margin;
+  const maxZ = 8.9 - margin;
   for (const [cx, cz] of corners) {
     if (cz < minZ || cz > maxZ) return false;
-    const tZ = Math.max(0, Math.min(1, (cz - 1.2) / (7.15 - 1.2)));
-    const maxX = 4.25 - tZ * 0.3 - margin;
+    const tZ = Math.max(0, Math.min(1, (cz - 1.2) / (8.9 - 1.2)));
+    const maxX = 4.95 - tZ * 0.45 - margin;
     if (Math.abs(cx) > maxX) return false;
   }
   return true;
@@ -205,9 +206,8 @@ export function measureLabyrinthComplexity(
 }
 
 /** Normalized difficulty factor 0.0 (Level 1) -> 1.0 (Level 80..200). */
-function getDifficultyFactor(levelId: number): number {
-  return Math.max(0, Math.min(1, (levelId - 1) / 80));
-}
+// Uses shared getDifficultyFactor(levelId) from ../engine/types so layout complexity
+// and passenger wave strategy scale in lockstep from Level 1 to Level 200.
 
 function toVehicleStates(defs: VehicleDef[], vehicleScale = 1): VehicleState[] {
   return defs.map((v) => {
@@ -287,29 +287,40 @@ function optimizeDirectionsForDifficulty(
   vehicleScale = 1
 ): VehicleDef[] {
   const diff = getDifficultyFactor(levelId);
-  const targetMinLayers = Math.round(2 + diff * 5); // 2 on Lv1 -> 7 on Lv80+
-  const targetMaxFree = Math.max(2, Math.round(6 - diff * 4)); // 6 on Lv1 -> 2 on Lv80+
-  const inwardProb = 0.38 + diff * 0.52; // 38% inward on Lv1 -> 90% inward on Lv80+
+  const targetMinLayers = Math.round(3 + diff * 5); // 3 on Lv1 -> 5 on Lv6 -> 8 on Lv200
+  const targetMaxFree = Math.max(2, Math.round(7 - diff * 5)); // 7 on Lv1 -> 5-6 on Lv6 -> 2 on Lv200
+  const inwardProb = 0.5 + diff * 0.42; // 50% inward on Lv1 -> 63% on Lv6 -> 92% on Lv200
 
   const scoreLayout = (defs: VehicleDef[]): number => {
     const m = measureLabyrinthComplexity(defs, vehicleScale);
     if (!m.acyclic) return -9999;
     // Reward deeper peel layers up to/beyond target, and penalize too many free exits on hard levels
     const layerScore =
-      diff < 0.2
+      diff < 0.15
         ? -Math.abs(m.peelLayers - targetMinLayers) * 4
         : Math.min(m.peelLayers, targetMinLayers + 3) * 5;
     const freePenalty =
       m.initialFreeCount > targetMaxFree
         ? (m.initialFreeCount - targetMaxFree) * (2.5 + diff * 4)
         : 0;
-    return layerScore - freePenalty;
+
+    // Reward strategic gatekeeper buses blocking other vehicles (creates high-stakes dock dilemmas)
+    const sim = toVehicleStates(defs, vehicleScale);
+    let busGatekeeperScore = 0;
+    for (const v of sim) {
+      const chk = checkVehicleEscape(v, sim);
+      if (!chk.canEscape && chk.blockedById) {
+        const blocker = sim.find((b) => b.id === chk.blockedById);
+        if (blocker?.size === 'bus') busGatekeeperScore += 1.0 * diff;
+      }
+    }
+    return layerScore - freePenalty + busGatekeeperScore;
   };
 
   let best = ensureAcyclicLabyrinth(baseDefs, vehicleScale);
   let bestScore = scoreLayout(best);
 
-  const trials = baseDefs.length >= 40 ? 2 : diff >= 0.25 ? 4 : 2;
+  const trials = baseDefs.length >= 45 ? 3 : diff >= 0.2 ? 6 : 4;
   for (let t = 0; t < trials; t++) {
     const candidate = baseDefs.map((v) => {
       if (v.exitMode === 'arc') return { ...v };
@@ -353,10 +364,10 @@ function layoutInterlockingLabyrinth(
   const density = Math.max(0, Math.min(1, (sizes.length - 22) / 30));
   const cellFactor = 0.72 - density * 0.08; // 0.72 on Lv1..10 -> 0.64 on 52+ vehicles (clean gap around 0.60 width)
   const CELL = cellFactor * vehicleScale;
-  const GRID_COLS = Math.min(15, Math.max(6, Math.floor(8.0 / CELL)));
-  const GRID_ROWS = Math.min(12, Math.max(5, Math.floor(5.6 / CELL)));
+  const GRID_COLS = Math.min(15, Math.max(6, Math.floor(9.4 / CELL)));
+  const GRID_ROWS = Math.min(12, Math.max(5, Math.floor(7.3 / CELL)));
   const originX = -((GRID_COLS - 1) / 2) * CELL;
-  const originZ = 4.2 - ((GRID_ROWS - 1) / 2) * CELL;
+  const originZ = 5.05 - ((GRID_ROWS - 1) / 2) * CELL;
   const diff = getDifficultyFactor(levelId);
 
   const occupied: boolean[][] = Array.from({ length: GRID_ROWS }, () =>
@@ -562,12 +573,12 @@ function layoutOrganicChaosPile(
   vehicleScale = 1
 ): VehicleDef[] {
   const diff = getDifficultyFactor(levelId);
-  // Crisp, uniform gap between vehicles (~0.16 on early levels -> ~0.075 on 56..69 vehicle mega levels)
-  // so every car has clean breathing room while forming a cohesive, sculptural full-lot cluster.
+  // Crisp, tighter gap between vehicles (~0.135 on early levels -> ~0.065 on 56..69 vehicle mega levels)
+  // so vehicles interlock tightly like Bus Fever Party with fewer accidental escape corridors.
   const density = Math.max(0, Math.min(1, (sizes.length - 24) / 34));
-  const minClearance = Math.max(0.065, (0.16 - density * 0.085) * vehicleScale);
-  const extraRandGap = (0.04 - density * 0.025) * vehicleScale;
-  const fallbackClearance = Math.max(0.05, (0.08 - density * 0.03) * vehicleScale);
+  const minClearance = Math.max(0.06, (0.135 - density * 0.07) * vehicleScale);
+  const extraRandGap = (0.032 - density * 0.02) * vehicleScale;
+  const fallbackClearance = Math.max(0.05, (0.075 - density * 0.025) * vehicleScale);
 
   // Clean orthogonal angle pairs (2 pairs on early/mid levels, up to 3 pairs on high levels)
   // so vehicles form tidy parallel stacks and crisp 90° intersections instead of messy random tilts.
@@ -612,7 +623,7 @@ function layoutOrganicChaosPile(
         length: spec.length,
         width: spec.width,
         x: (rng() - 0.5) * 0.4,
-        z: 4.2 + (rng() - 0.5) * 0.3,
+        z: 5.05 + (rng() - 0.5) * 0.3,
         angle: clusterAngles[0],
       });
       continue;
@@ -676,7 +687,7 @@ function layoutOrganicChaosPile(
       }
       if (overlaps) continue;
 
-      const distFromCenter = Math.hypot(cx, cz - 4.2);
+      const distFromCenter = Math.hypot(cx, cz - 5.05);
       // Cohesive sculptural cluster (clean uniform gaps enforced by minClearance above)
       const score = -distFromCenter * 1.15 + neighbors * 0.6 + rng() * 0.28;
       if (!bestCand || score > bestCand.score) {
@@ -686,8 +697,8 @@ function layoutOrganicChaosPile(
 
     // Deterministic fallback scan across the full lot so 100% of vehicles ALWAYS fit on ONE screen!
     if (!bestCand) {
-      outerScan: for (let sz = 1.4; sz <= 6.95; sz += 0.18) {
-        for (let sx = -3.95; sx <= 3.95; sx += 0.18) {
+      outerScan: for (let sz = 1.4; sz <= 8.7; sz += 0.18) {
+        for (let sx = -4.65; sx <= 4.65; sx += 0.18) {
           for (const cAngle of [clusterAngles[i % clusterAngles.length], 0, Math.PI / 2]) {
             if (!fitsBounds(sx, sz, spec.length, spec.width, cAngle)) continue;
             const candBox = { x: sx, z: sz, angle: cAngle, length: spec.length, width: spec.width };
@@ -999,23 +1010,22 @@ export function getLevelById(id: number): LevelDef {
   const sizes = buildVehicleFleetForLevel(lv, targetPassengers);
   const vehicleScale = getVehicleScaleForCount(sizes.length);
 
-  // Progressive color complexity: 3 colors on Lv 1 -> up to 8-9 colors on high levels
+  // Progressive color complexity against 4 standard dock slots:
+  // Lv 1: 4 colors -> Lv 2-3: 5 -> Lv 4-5: 6 -> Lv 6-12: 7 (high slot pressure!) -> Lv 14+: 8-9 colors
   const numColors =
     lv === 1
-      ? 3
+      ? 4
       : lv <= 3
-        ? 4
-        : lv <= 7
-          ? 5
+        ? 5
+        : lv <= 5
+          ? 6
           : lv <= 12
-            ? 6
+            ? 7
             : lv === 13
               ? 2
-              : lv <= 35
-                ? 6 + (lv % 2)
-                : lv <= 90
-                  ? 7 + (lv % 2)
-                  : Math.min(9, 8 + (lv % 2));
+              : lv <= 25
+                ? 8
+                : Math.min(9, 8 + (lv % 2));
   const colorShift = (lv - 1) % ALL_COLORS.length;
   const palette: GameColor[] = [];
   for (let i = 0; i < numColors; i++) {
