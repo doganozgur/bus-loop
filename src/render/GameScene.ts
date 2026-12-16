@@ -1,0 +1,1501 @@
+import * as THREE from 'three';
+import { buildDockRoute } from '../engine/collision';
+import { GameEngine } from '../engine/gameEngine';
+import {
+  LANE_GATE_Z,
+  LANE_X,
+  PASSENGER_LANE_SPACING,
+  sampleFeederRampTrack,
+  sampleInfinityLoopAt,
+  sampleLoopTrack,
+  sampleTopFeederPositions,
+} from '../engine/passengerLoop';
+import { COLOR_PALETTE, GameColor, Vec2 } from '../engine/types';
+import { BUS_PARK_THEME, GameTheme } from './theme';
+import {
+  createPassengerMesh,
+  createVehicleMesh,
+  updateVehicleAppearance,
+  updateVehicleSeatPips,
+} from './vehicleFactory';
+
+interface AnimatedDrive {
+  vehicleId: string;
+  waypoints: Vec2[];
+  segmentIndex: number;
+  segmentProgress: number;
+  speed: number;
+  isVipFlight: boolean;
+  prevHeading: number;
+  onArrive: () => void;
+  exhaustTimer: number;
+}
+
+interface BumpAnimation {
+  vehicleId: string;
+  originX: number;
+  originZ: number;
+  dirX: number;
+  dirZ: number;
+  distance: number;
+  elapsed: number;
+  duration: number;
+}
+
+interface SquashSpring {
+  vehicleId: string;
+  elapsed: number;
+  duration: number;
+  intensity: number;
+}
+
+interface SpinHop {
+  vehicleId: string;
+  baseRotationY: number;
+  elapsed: number;
+  duration: number;
+}
+
+interface IntroPop {
+  vehicleId: string;
+  delay: number;
+  elapsed: number;
+  duration: number;
+}
+
+interface Particle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+  kind: 'exhaust' | 'confetti' | 'spark';
+}
+
+interface HoppingPassenger {
+  mesh: THREE.Group;
+  start: THREE.Vector3;
+  end: THREE.Vector3;
+  elapsed: number;
+  duration: number;
+  onDone: () => void;
+}
+
+interface ManagedPassenger {
+  mesh: THREE.Group;
+  color: GameColor;
+  targetX: number;
+  targetZ: number;
+  phaseOffset: number;
+  baseDistance?: number;
+}
+
+interface BeltSlotVisual {
+  slotIndex: number;
+  baseDistance: number;
+  color: GameColor | null;
+  mesh: THREE.Group | null;
+  phaseOffset: number;
+  /** Smooth entry animation when pouring down from one of the 3 top feeder roads into this gap */
+  entryAnim?: {
+    startX: number;
+    startZ: number;
+    elapsed: number;
+    duration: number;
+  };
+}
+
+export interface SceneCallbacks {
+  onVehicleTap: (vehicleId: string) => void;
+  onLockedSlotTap: (slotIndex: number) => void;
+  onVehicleArrived: (vehicleId: string) => void;
+  onVehicleDeparted: (vehicleId: string) => void;
+  onBeltGapRefilled?: () => void;
+}
+
+const DOCK_Z = -0.35;
+
+export function getDockSlotPosition(index: number): Vec2 {
+  const spacing = 1.4;
+  const startX = -4.9;
+  return { x: startX + index * spacing, z: DOCK_Z };
+}
+
+function getBodySubgroup(root: THREE.Group): THREE.Object3D {
+  return root.children.find((c) => c.userData?.isBodyGroup) ?? root;
+}
+
+export class GameScene {
+  private container: HTMLElement;
+  private theme: GameTheme;
+  private callbacks: SceneCallbacks;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+
+  private environmentGroup = new THREE.Group();
+  private vehicleGroup = new THREE.Group();
+  private passengerGroup = new THREE.Group();
+  private fxGroup = new THREE.Group();
+  private dockSlotMeshes = new Map<number, THREE.Group>();
+  private swayingTrees: { mesh: THREE.Object3D; phase: number }[] = [];
+
+  private engineRef: GameEngine | null = null;
+  private vehicleMeshes = new Map<string, THREE.Group>();
+  private managedLanes: [ManagedPassenger[], ManagedPassenger[], ManagedPassenger[]] = [
+    [],
+    [],
+    [],
+  ];
+  private beltVisuals: BeltSlotVisual[] = [];
+  private loopWalkerGroup = new THREE.Group();
+  private loopScrollDist = 0;
+  private laneGateIndicators: THREE.Mesh[] = [];
+  private activeLaneIndex: 0 | 1 | 2 | null = 0;
+  private activeDrives: AnimatedDrive[] = [];
+  private activeBumps: BumpAnimation[] = [];
+  private activeSquashes: SquashSpring[] = [];
+  private activeSpins: SpinHop[] = [];
+  private activeIntroPops: IntroPop[] = [];
+  private activeHops: HoppingPassenger[] = [];
+  private particles: Particle[] = [];
+
+  private vipHighlightActive = false;
+  private colorblindMode = false;
+  private rafId = 0;
+  private lastTime = 0;
+  private elapsedTotal = 0;
+  private disposed = false;
+
+  private exhaustGeom = new THREE.SphereGeometry(0.18, 8, 8);
+  private confettiGeom = new THREE.PlaneGeometry(0.2, 0.13);
+  private sparkGeom = new THREE.OctahedronGeometry(0.14, 0);
+
+  constructor(
+    container: HTMLElement,
+    callbacks: SceneCallbacks,
+    theme: GameTheme = BUS_PARK_THEME
+  ) {
+    this.container = container;
+    this.callbacks = callbacks;
+    this.theme = theme;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(theme.skyColor);
+
+    this.camera = new THREE.PerspectiveCamera(36, 1, 0.5, 100);
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
+
+    container.appendChild(this.renderer.domElement);
+
+    this.setupLighting();
+    this.scene.add(this.environmentGroup);
+    this.scene.add(this.vehicleGroup);
+    this.scene.add(this.passengerGroup);
+    this.scene.add(this.loopWalkerGroup);
+    this.scene.add(this.fxGroup);
+
+    this.handleResize();
+    window.addEventListener('resize', this.handleResize);
+    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+
+    this.lastTime = performance.now();
+    this.animate(this.lastTime);
+  }
+
+  private setupLighting(): void {
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x3b7a4a, 1.12);
+    this.scene.add(hemi);
+
+    const dir = new THREE.DirectionalLight(0xfffbeb, 1.4);
+    dir.position.set(10, 26, 12);
+    dir.castShadow = true;
+    dir.shadow.mapSize.width = 2048;
+    dir.shadow.mapSize.height = 2048;
+    dir.shadow.camera.near = 5;
+    dir.shadow.camera.far = 55;
+    const d = 14;
+    dir.shadow.camera.left = -d;
+    dir.shadow.camera.right = d;
+    dir.shadow.camera.top = d;
+    dir.shadow.camera.bottom = -d;
+    dir.shadow.bias = -0.0004;
+    this.scene.add(dir);
+
+    // Subtle cool rim fill from opposite side for glossy toy-like specular edges
+    const rim = new THREE.DirectionalLight(0xbae6fd, 0.35);
+    rim.position.set(-12, 14, -10);
+    this.scene.add(rim);
+  }
+
+  private handleResize = (): void => {
+    const w = Math.max(this.container.clientWidth, 1);
+    const h = Math.max(this.container.clientHeight, 1);
+    const aspect = w / h;
+
+    this.camera.aspect = aspect;
+    if (aspect < 0.72) {
+      const distScale = 0.62 / Math.max(aspect, 0.42);
+      this.camera.position.set(0, 28 * distScale, 13.5 * distScale);
+    } else {
+      this.camera.position.set(0, 27.5, 13.5);
+    }
+    this.camera.lookAt(0, 0, 2.15);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private handlePointerDown = (e: PointerEvent): void => {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+
+    const vehicleHits = this.raycaster.intersectObjects(this.vehicleGroup.children, true);
+    for (const hit of vehicleHits) {
+      const vid = this.findUserData(hit.object, 'vehicleId');
+      if (vid) {
+        this.callbacks.onVehicleTap(vid);
+        return;
+      }
+    }
+
+    const envHits = this.raycaster.intersectObjects(this.environmentGroup.children, true);
+    for (const hit of envHits) {
+      const lockedIdx = this.findUserData(hit.object, 'lockedSlotIndex');
+      if (lockedIdx !== undefined) {
+        this.callbacks.onLockedSlotTap(lockedIdx);
+        return;
+      }
+    }
+  };
+
+  private findUserData(obj: THREE.Object3D | null, key: string): any {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (cur.userData && cur.userData[key] !== undefined) {
+        return cur.userData[key];
+      }
+      cur = cur.parent;
+    }
+    return undefined;
+  }
+
+  public setVipModeHighlight(active: boolean): void {
+    this.vipHighlightActive = active;
+  }
+
+  public setColorblindMode(enabled: boolean, engine: GameEngine): void {
+    this.colorblindMode = enabled;
+    for (const v of engine.vehicles) {
+      const mesh = this.vehicleMeshes.get(v.id);
+      if (mesh) {
+        updateVehicleAppearance(mesh, v.color, enabled);
+      }
+    }
+  }
+
+  public loadLevel(engine: GameEngine): void {
+    this.engineRef = engine;
+    this.clearGroup(this.environmentGroup);
+    this.clearGroup(this.vehicleGroup);
+    this.clearGroup(this.passengerGroup);
+    this.clearGroup(this.loopWalkerGroup);
+    this.clearGroup(this.fxGroup);
+    this.vehicleMeshes.clear();
+    this.dockSlotMeshes.clear();
+    this.managedLanes = [[], [], []];
+    this.beltVisuals = [];
+    this.loopScrollDist = 0;
+    this.laneGateIndicators = [];
+    this.activeLaneIndex = engine.getActiveLaneIndex();
+    this.swayingTrees = [];
+    this.activeDrives = [];
+    this.activeBumps = [];
+    this.activeSquashes = [];
+    this.activeSpins = [];
+    this.activeIntroPops = [];
+    this.activeHops = [];
+    this.particles = [];
+    this.vipHighlightActive = false;
+
+    this.buildEnvironment(engine);
+    this.buildVehicles(engine);
+    this.syncPassengers(engine, true);
+  }
+
+  private buildEnvironment(engine: GameEngine): void {
+    // Rich vibrant lawn with subtle mowed stripes
+    const grassCanvas = document.createElement('canvas');
+    grassCanvas.width = 256;
+    grassCanvas.height = 256;
+    const gctx = grassCanvas.getContext('2d')!;
+    gctx.fillStyle = '#58b96a';
+    gctx.fillRect(0, 0, 256, 256);
+    gctx.fillStyle = '#4fae61';
+    for (let i = 0; i < 256; i += 64) {
+      gctx.fillRect(0, i, 256, 32);
+    }
+    const grassTex = new THREE.CanvasTexture(grassCanvas);
+    grassTex.wrapS = THREE.RepeatWrapping;
+    grassTex.wrapT = THREE.RepeatWrapping;
+    grassTex.repeat.set(6, 6);
+    grassTex.colorSpace = THREE.SRGBColorSpace;
+
+    const grass = new THREE.Mesh(
+      new THREE.PlaneGeometry(52, 52),
+      new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.92 })
+    );
+    grass.rotation.x = -Math.PI / 2;
+    grass.position.y = -0.05;
+    grass.receiveShadow = true;
+    this.environmentGroup.add(grass);
+
+    // Full-width, edge-to-edge darker gray Parking Lot floor (extends left, right, and bottom of screen)
+    const lotTopZ = DOCK_Z + 1.1;
+    const lotDepth = 36;
+    const lotFloor = new THREE.Mesh(
+      new THREE.BoxGeometry(64, 0.16, lotDepth),
+      new THREE.MeshStandardMaterial({ color: this.theme.lotFloorColor, roughness: 0.84 })
+    );
+    lotFloor.position.set(0, 0, lotTopZ + lotDepth / 2);
+    lotFloor.receiveShadow = true;
+    this.environmentGroup.add(lotFloor);
+
+    // Full-width darker Asphalt Boarding Dock strip
+    const dockPad = new THREE.Mesh(
+      new THREE.BoxGeometry(64, 0.15, 2.2),
+      new THREE.MeshStandardMaterial({ color: this.theme.dockAsphaltColor, roughness: 0.88 })
+    );
+    dockPad.position.set(0, 0.005, DOCK_Z);
+    dockPad.receiveShadow = true;
+    this.environmentGroup.add(dockPad);
+
+    // Crisp curb & road lane dividers separating Park -> Dock -> Parking Lot
+    const topCurb = new THREE.Mesh(
+      new THREE.BoxGeometry(64, 0.17, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 })
+    );
+    topCurb.position.set(0, 0.015, DOCK_Z - 1.12);
+    this.environmentGroup.add(topCurb);
+
+    const roadDivider = new THREE.Mesh(
+      new THREE.BoxGeometry(64, 0.165, 0.1),
+      new THREE.MeshBasicMaterial({ color: 0xcbd5e1 })
+    );
+    roadDivider.position.set(0, 0.015, lotTopZ);
+    this.environmentGroup.add(roadDivider);
+
+    // 8 Dock Slots
+    this.rebuildDockSlots(engine);
+
+    // 1. Three Sweeping Curved Feeder Ramps descending from the top of the screen into the ∞ loop
+    const trackMat = new THREE.MeshStandardMaterial({
+      color: this.theme.loopPathColor,
+      roughness: 0.8,
+    });
+    const curbMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.72,
+    });
+
+    this.laneGateIndicators = [];
+
+    ([0, 1, 2] as const).forEach((laneIdx) => {
+      const rampPts = sampleFeederRampTrack(laneIdx, 46);
+      for (const pt of rampPts) {
+        const curbDisc = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.66, 0.68, 0.06, 14),
+          curbMat
+        );
+        curbDisc.position.set(pt.x, 0.0, pt.z);
+        curbDisc.receiveShadow = true;
+        this.environmentGroup.add(curbDisc);
+
+        const innerDisc = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.54, 0.54, 0.08, 14),
+          trackMat
+        );
+        innerDisc.position.set(pt.x, 0.012, pt.z);
+        innerDisc.receiveShadow = true;
+        this.environmentGroup.add(innerDisc);
+      }
+
+      // Downward arrow indicator where each sweeping ramp merges into the ∞ loop
+      const entryPt = rampPts[0];
+      const arrowCanvas = document.createElement('canvas');
+      arrowCanvas.width = 64;
+      arrowCanvas.height = 64;
+      const actx = arrowCanvas.getContext('2d')!;
+      actx.fillStyle = '#ffffff';
+      actx.beginPath();
+      actx.moveTo(32, 54);
+      actx.lineTo(10, 22);
+      actx.lineTo(23, 22);
+      actx.lineTo(23, 8);
+      actx.lineTo(41, 8);
+      actx.lineTo(41, 22);
+      actx.lineTo(54, 22);
+      actx.closePath();
+      actx.fill();
+      const arrowTex = new THREE.CanvasTexture(arrowCanvas);
+      const indicator = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.62, 0.62),
+        new THREE.MeshBasicMaterial({
+          map: arrowTex,
+          color: laneIdx === 0 ? 0x22c55e : 0x94a3b8,
+          transparent: true,
+          opacity: laneIdx === 0 ? 0.95 : 0.4,
+        })
+      );
+      indicator.rotation.x = -Math.PI / 2;
+      indicator.position.set(entryPt.x, 0.075, entryPt.z + 0.15);
+      this.environmentGroup.add(indicator);
+      this.laneGateIndicators.push(indicator);
+    });
+
+    // 2. Revolving Infinity (∞) Passenger Loop Track sitting cleanly right above the dock
+    const infinityPoints = sampleLoopTrack('figure8', 130);
+    for (const pt of infinityPoints) {
+      const curbDisc = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.62, 0.64, 0.06, 14),
+        curbMat
+      );
+      curbDisc.position.set(pt.x, 0.0, pt.z);
+      curbDisc.receiveShadow = true;
+      this.environmentGroup.add(curbDisc);
+
+      const innerDisc = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.5, 0.5, 0.082, 14),
+        trackMat
+      );
+      innerDisc.position.set(pt.x, 0.013, pt.z);
+      innerDisc.receiveShadow = true;
+      this.environmentGroup.add(innerDisc);
+    }
+
+    this.addSceneryProps(engine.level.scenery);
+  }
+
+  public rebuildDockSlots(engine: GameEngine): void {
+    for (const [, group] of this.dockSlotMeshes) {
+      this.environmentGroup.remove(group);
+    }
+    this.dockSlotMeshes.clear();
+
+    for (const slot of engine.dockSlots) {
+      const pos = getDockSlotPosition(slot.index);
+      const slotGroup = new THREE.Group();
+      slotGroup.position.set(pos.x, 0.095, pos.z);
+      slotGroup.userData = { slotType: slot.type, slotUnlocked: slot.unlocked };
+
+      const outlineColor =
+        slot.type === 'vip'
+          ? this.theme.vipSlotColor
+          : slot.unlocked
+            ? this.theme.standardSlotColor
+            : this.theme.lockedSlotColor;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 192;
+      const ctx = canvas.getContext('2d')!;
+      ctx.clearRect(0, 0, 128, 192);
+
+      ctx.strokeStyle = `#${outlineColor.toString(16).padStart(6, '0')}`;
+      ctx.lineWidth = 11;
+      ctx.beginPath();
+      ctx.roundRect(10, 10, 108, 172, 20);
+      ctx.stroke();
+
+      if (slot.type === 'vip') {
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.24)';
+        ctx.fill();
+        ctx.fillStyle = '#fde047';
+        ctx.font = 'bold 34px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('VIP', 64, 96);
+      } else if (!slot.unlocked) {
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.22)';
+        ctx.fill();
+        ctx.fillStyle = '#4ade80';
+        ctx.font = 'bold 68px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('+', 64, 96);
+      }
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const plane = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.18, 1.68),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true })
+      );
+      plane.rotation.x = -Math.PI / 2;
+
+      if (slot.type === 'locked' && !slot.unlocked) {
+        plane.userData = { lockedSlotIndex: slot.index };
+      }
+
+      slotGroup.add(plane);
+      this.environmentGroup.add(slotGroup);
+      this.dockSlotMeshes.set(slot.index, slotGroup);
+    }
+  }
+
+  private addSceneryProps(scenery: 'shelters' | 'benches'): void {
+    // Lush multi-tiered cartoon trees that gently sway in the breeze
+    const treePositions: Vec2[] = [
+      { x: -6.3, z: -5.7 },
+      { x: -5.8, z: -2.4 },
+      { x: 6.3, z: -5.7 },
+      { x: 5.8, z: -2.4 },
+      { x: -6.8, z: -4.0 },
+      { x: 6.8, z: -4.0 },
+    ];
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
+    const leafDarkMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.65 });
+    const leafBrightMat = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.6 });
+
+    treePositions.forEach((tp, idx) => {
+      const tree = new THREE.Group();
+      tree.position.set(tp.x, 0, tp.z);
+
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.2, 0.62, 8), trunkMat);
+      trunk.position.y = 0.31;
+      trunk.castShadow = true;
+      tree.add(trunk);
+
+      const canopy1 = new THREE.Mesh(new THREE.SphereGeometry(0.56, 10, 8), leafDarkMat);
+      canopy1.position.set(0, 0.85, 0);
+      canopy1.castShadow = true;
+      tree.add(canopy1);
+
+      const canopy2 = new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 8), leafBrightMat);
+      canopy2.position.set(0.18, 1.12, 0.14);
+      canopy2.castShadow = true;
+      tree.add(canopy2);
+
+      this.environmentGroup.add(tree);
+      this.swayingTrees.push({ mesh: tree, phase: idx * 1.15 });
+    });
+
+    // Colorful little park flower clusters on the lawn
+    const flowerColors = [0xfef08a, 0xf9a8d4, 0x93c5fd, 0xfdba74];
+    const flowerSpots: Vec2[] = [
+      { x: -4.8, z: -6.4 },
+      { x: 4.8, z: -6.4 },
+      { x: -6.2, z: -1.4 },
+      { x: 6.2, z: -1.4 },
+    ];
+    flowerSpots.forEach((fs, idx) => {
+      const mat = new THREE.MeshBasicMaterial({ color: flowerColors[idx % flowerColors.length] });
+      for (let k = 0; k < 3; k++) {
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), mat);
+        dot.position.set(fs.x + (k - 1) * 0.22, 0.06, fs.z + (k % 2) * 0.18);
+        this.environmentGroup.add(dot);
+      }
+    });
+
+    if (scenery === 'shelters') {
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.3 });
+      const stripeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.4 });
+      for (const sx of [-5.25, 5.25]) {
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 1.9), roofMat);
+        roof.position.set(sx, 1.08, -4.4);
+        roof.castShadow = true;
+        this.environmentGroup.add(roof);
+
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.06, 0.45), stripeMat);
+        stripe.position.set(sx, 1.13, -4.4);
+        this.environmentGroup.add(stripe);
+
+        for (const dz of [-0.75, 0.75]) {
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.06, 8), postMat);
+          post.position.set(sx, 0.53, -4.4 + dz);
+          this.environmentGroup.add(post);
+        }
+      }
+    } else {
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.7 });
+      const legMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 });
+      for (const sx of [-5.3, 5.3]) {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.1, 1.45), woodMat);
+        seat.position.set(sx, 0.32, -4.4);
+        seat.castShadow = true;
+        this.environmentGroup.add(seat);
+
+        for (const dz of [-0.55, 0.55]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.3, 0.08), legMat);
+          leg.position.set(sx, 0.15, -4.4 + dz);
+          this.environmentGroup.add(leg);
+        }
+      }
+    }
+  }
+
+  private buildVehicles(engine: GameEngine): void {
+    engine.vehicles.forEach((v, idx) => {
+      const mesh = createVehicleMesh(
+        v.id,
+        v.color,
+        v.size,
+        v.length,
+        v.width,
+        v.capacity,
+        this.colorblindMode
+      );
+      mesh.position.set(v.x, 0.08, v.z);
+      mesh.rotation.y = -v.angle;
+      // Start at scale 0 for staggered elastic wave pop-in!
+      mesh.scale.setScalar(0.001);
+      this.vehicleGroup.add(mesh);
+      this.vehicleMeshes.set(v.id, mesh);
+
+      this.activeIntroPops.push({
+        vehicleId: v.id,
+        delay: idx * 0.032,
+        elapsed: 0,
+        duration: 0.34,
+      });
+    });
+  }
+
+  /**
+   * Spawns 3D meshes for newly added wave vehicles with a staggered elastic pop-in!
+   */
+  public spawnNewVehicles(engine: GameEngine): void {
+    let addedIdx = 0;
+    for (const v of engine.vehicles) {
+      if (this.vehicleMeshes.has(v.id)) continue;
+      const mesh = createVehicleMesh(
+        v.id,
+        v.color,
+        v.size,
+        v.length,
+        v.width,
+        v.capacity,
+        this.colorblindMode
+      );
+      mesh.position.set(v.x, 0.08, v.z);
+      mesh.rotation.y = -v.angle;
+      mesh.scale.setScalar(0.001);
+      this.vehicleGroup.add(mesh);
+      this.vehicleMeshes.set(v.id, mesh);
+
+      this.activeIntroPops.push({
+        vehicleId: v.id,
+        delay: addedIdx * 0.028,
+        elapsed: 0,
+        duration: 0.34,
+      });
+      addedIdx++;
+    }
+  }
+
+  public refreshVehicleColors(engine: GameEngine, withSpin = false): void {
+    for (const v of engine.vehicles) {
+      const mesh = this.vehicleMeshes.get(v.id);
+      if (mesh) {
+        updateVehicleAppearance(mesh, v.color, this.colorblindMode);
+        if (withSpin && v.status === 'parked') {
+          this.activeSpins.push({
+            vehicleId: v.id,
+            baseRotationY: mesh.rotation.y,
+            elapsed: 0,
+            duration: 0.45,
+          });
+          this.spawnSparks(v.x, 0.7, v.z, COLOR_PALETTE[v.color].hex, 6);
+        }
+      }
+    }
+  }
+
+  public triggerArrangeWave(_engine: GameEngine): void {
+    LANE_X.forEach((lx, laneIdx) => {
+      for (let i = 0; i < 6; i++) {
+        setTimeout(() => {
+          if (!this.disposed) {
+            this.spawnSparks(
+              lx,
+              0.65,
+              LANE_GATE_Z - i * PASSENGER_LANE_SPACING * 1.3,
+              '#38bdf8',
+              4
+            );
+          }
+        }, (laneIdx * 4 + i) * 28);
+      }
+    });
+  }
+
+  /**
+   * Returns belt slot indices sorted by proximity to the left-bottom boarding zone (-3.1, -2.1)
+   * so passengers always board starting from the left side of the ∞ loop!
+   */
+  public getBeltSlotOrderNearLeftExit(): number[] {
+    return this.beltVisuals
+      .map((b) => {
+        const { pos } = sampleInfinityLoopAt(b.baseDistance + this.loopScrollDist);
+        const dist = Math.hypot(pos.x - -3.1, pos.z - -2.1);
+        return { idx: b.slotIndex, dist };
+      })
+      .sort((a, b) => a.dist - b.dist)
+      .map((item) => item.idx);
+  }
+
+  /**
+   * Reconciles the revolving ∞ belt (preserving real empty gaps where passengers boarded!)
+   * and the 3 top incoming feeder lanes (Left -> Center -> Right).
+   */
+  public syncPassengers(engine: GameEngine, instant = false): void {
+    this.engineRef = engine;
+    const feederLanes = engine.lanes;
+    this.activeLaneIndex = engine.getActiveLaneIndex();
+
+    this.laneGateIndicators.forEach((ind, idx) => {
+      const mat = ind.material as THREE.MeshBasicMaterial;
+      const isActive = idx === this.activeLaneIndex;
+      mat.color.setHex(isActive ? 0x22c55e : 0x94a3b8);
+      mat.opacity = isActive ? 0.95 : 0.32;
+    });
+
+    const { totalLen } = sampleInfinityLoopAt(0);
+    const slotCount = engine.beltSlots.length;
+    // Keep passengers tightly packed shoulder-to-shoulder (~0.48 units apart)
+    const stepDist = Math.min(0.48, totalLen / Math.max(slotCount, 1));
+
+    if (instant || this.beltVisuals.length !== slotCount) {
+      this.clearGroup(this.passengerGroup);
+      this.clearGroup(this.loopWalkerGroup);
+      this.managedLanes = [[], [], []];
+      this.beltVisuals = [];
+
+      // 1. Build fixed revolving belt slots around the ∞ loop (null = empty gap!)
+      for (let i = 0; i < slotCount; i++) {
+        const color = engine.beltSlots[i];
+        const baseDistance = i * stepDist;
+        let mesh: THREE.Group | null = null;
+        if (color) {
+          const { pos } = sampleInfinityLoopAt(baseDistance + this.loopScrollDist);
+          mesh = createPassengerMesh(color);
+          // Slight +0.16 Z perspective offset centers tall passenger figures visually on the ∞ track
+          mesh.position.set(pos.x, 0.04, pos.z + 0.16);
+          this.loopWalkerGroup.add(mesh);
+        }
+        this.beltVisuals.push({
+          slotIndex: i,
+          baseDistance,
+          color,
+          mesh,
+          phaseOffset: i * 0.45,
+        });
+      }
+
+      // 2. Place remaining incoming crowd in the 3 top feeder lanes
+      for (const li of [0, 1, 2] as const) {
+        const laneQueue = feederLanes[li];
+        const positions = sampleTopFeederPositions(li, laneQueue.length);
+        for (let i = 0; i < positions.length; i++) {
+          const pMesh = createPassengerMesh(laneQueue[i]);
+          pMesh.position.set(positions[i].x, 0.06, positions[i].z);
+          this.passengerGroup.add(pMesh);
+          this.managedLanes[li].push({
+            mesh: pMesh,
+            color: laneQueue[i],
+            targetX: positions[i].x,
+            targetZ: positions[i].z,
+            phaseOffset: li * 1.7 + i * 0.45,
+          });
+        }
+      }
+      return;
+    }
+
+    // Update each belt slot in-place so empty gaps stay empty until refilled!
+    for (let i = 0; i < slotCount; i++) {
+      const desired = engine.beltSlots[i];
+      const vis = this.beltVisuals[i];
+      if (vis.color === desired) continue;
+
+      if (vis.mesh) {
+        this.loopWalkerGroup.remove(vis.mesh);
+        vis.mesh = null;
+      }
+      vis.color = desired;
+      if (desired) {
+        const { pos } = sampleInfinityLoopAt(vis.baseDistance + this.loopScrollDist);
+        const mesh = createPassengerMesh(desired);
+        if (vis.entryAnim) {
+          mesh.position.set(vis.entryAnim.startX, 0.06, vis.entryAnim.startZ);
+        } else {
+          mesh.position.set(pos.x, 0.04, pos.z + 0.16);
+        }
+        this.loopWalkerGroup.add(mesh);
+        vis.mesh = mesh;
+      }
+    }
+
+    // Smooth downward advance in each of the 3 top incoming feeder lanes
+    for (const li of [0, 1, 2] as const) {
+      const laneQueue = feederLanes[li];
+      const positions = sampleTopFeederPositions(li, laneQueue.length);
+      const managed = this.managedLanes[li];
+
+      if (managed.length > 0 && laneQueue.length === managed.length - 1) {
+        const removed = managed.shift()!;
+        this.passengerGroup.remove(removed.mesh);
+      } else if (
+        managed.length === positions.length &&
+        positions.length > 0 &&
+        managed[0].color !== laneQueue[0]
+      ) {
+        const removed = managed.shift()!;
+        this.passengerGroup.remove(removed.mesh);
+        const tailIdx = positions.length - 1;
+        const tailMesh = createPassengerMesh(laneQueue[tailIdx]);
+        tailMesh.position.set(
+          positions[tailIdx].x,
+          0.06,
+          positions[tailIdx].z - PASSENGER_LANE_SPACING
+        );
+        this.passengerGroup.add(tailMesh);
+        managed.push({
+          mesh: tailMesh,
+          color: laneQueue[tailIdx],
+          targetX: positions[tailIdx].x,
+          targetZ: positions[tailIdx].z,
+          phaseOffset: Math.random() * Math.PI * 2,
+        });
+      } else if (managed.length !== positions.length) {
+        for (const m of managed) this.passengerGroup.remove(m.mesh);
+        managed.length = 0;
+        for (let i = 0; i < positions.length; i++) {
+          const pMesh = createPassengerMesh(laneQueue[i]);
+          pMesh.position.set(positions[i].x, 0.06, positions[i].z);
+          this.passengerGroup.add(pMesh);
+          managed.push({
+            mesh: pMesh,
+            color: laneQueue[i],
+            targetX: positions[i].x,
+            targetZ: positions[i].z,
+            phaseOffset: li * 1.7 + i * 0.45,
+          });
+        }
+      }
+
+      for (let i = 0; i < managed.length && i < positions.length; i++) {
+        managed[i].targetX = positions[i].x;
+        managed[i].targetZ = positions[i].z;
+      }
+    }
+  }
+
+  public animateVehicleEscape(
+    vehicleId: string,
+    escapeWaypoints: Vec2[],
+    dockSlotIndex: number,
+    isVip: boolean
+  ): void {
+    this.triggerSquash(vehicleId, 0.22, 0.16);
+    const dockPos = getDockSlotPosition(dockSlotIndex);
+    let fullRoute: Vec2[];
+
+    const mesh = this.vehicleMeshes.get(vehicleId);
+    const startHeading = mesh ? -mesh.rotation.y : 0;
+
+    if (isVip) {
+      const start = mesh ? { x: mesh.position.x, z: mesh.position.z } : escapeWaypoints[0];
+      fullRoute = [start, dockPos];
+    } else {
+      const exitPt = escapeWaypoints[escapeWaypoints.length - 1];
+      const dockRoute = buildDockRoute(exitPt, dockPos);
+      fullRoute = [...escapeWaypoints, ...dockRoute.slice(1)];
+    }
+
+    this.activeDrives.push({
+      vehicleId,
+      waypoints: fullRoute,
+      segmentIndex: 0,
+      segmentProgress: 0,
+      speed: isVip ? 16.5 : 20,
+      isVipFlight: isVip,
+      prevHeading: startHeading,
+      exhaustTimer: 0,
+      onArrive: () => {
+        const m = this.vehicleMeshes.get(vehicleId);
+        if (m) {
+          m.position.set(dockPos.x, 0.08, dockPos.z);
+          m.rotation.y = Math.PI / 2;
+          const body = getBodySubgroup(m);
+          body.rotation.x = 0;
+          updateVehicleSeatPips(m, 0, true);
+        }
+        this.triggerSquash(vehicleId, 0.24, 0.14);
+        if (isVip) {
+          this.spawnConfetti(dockPos.x, 1.0, dockPos.z, 24);
+        }
+        this.callbacks.onVehicleArrived(vehicleId);
+      },
+    });
+  }
+
+  public animateVehicleBlocked(
+    vehicleId: string,
+    angle: number,
+    hitDistance: number,
+    blockedById?: string | null
+  ): void {
+    const mesh = this.vehicleMeshes.get(vehicleId);
+    if (!mesh) return;
+    if (this.activeBumps.some((b) => b.vehicleId === vehicleId)) return;
+
+    const dirX = Math.cos(angle);
+    const dirZ = Math.sin(angle);
+    const dist = Math.min(hitDistance * 0.48, 0.44);
+
+    this.activeBumps.push({
+      vehicleId,
+      originX: mesh.position.x,
+      originZ: mesh.position.z,
+      dirX,
+      dirZ,
+      distance: dist,
+      elapsed: 0,
+      duration: 0.26,
+    });
+    this.triggerSquash(vehicleId, 0.24, 0.14);
+
+    // Impact sparks right at the front bumper!
+    this.spawnSparks(
+      mesh.position.x + dirX * (dist + 0.7),
+      0.55,
+      mesh.position.z + dirZ * (dist + 0.7),
+      '#fb923c',
+      7
+    );
+
+    // Sympathetic shudder on the blocking vehicle
+    if (blockedById) {
+      this.triggerSquash(blockedById, 0.2, 0.09);
+    }
+  }
+
+  public animatePassengerBoarding(
+    color: GameColor,
+    dockSlotIndex: number,
+    beltSlotIndex: number,
+    onDone: () => void
+  ): void {
+    const dockPos = getDockSlotPosition(dockSlotIndex);
+    const pMesh = createPassengerMesh(color);
+
+    // Launch directly from the exact revolving ∞ belt slot where this passenger stood (leaving a visible gap!)
+    const vis = this.beltVisuals[beltSlotIndex];
+    const startPos = vis
+      ? sampleInfinityLoopAt(vis.baseDistance + this.loopScrollDist).pos
+      : { x: -3.1, z: -2.1 };
+
+    pMesh.position.set(startPos.x, 0.1, startPos.z);
+    this.fxGroup.add(pMesh);
+
+    this.activeHops.push({
+      mesh: pMesh,
+      start: new THREE.Vector3(startPos.x, 0.1, startPos.z + 0.16),
+      end: new THREE.Vector3(dockPos.x, 0.52, dockPos.z),
+      elapsed: 0,
+      duration: 0.085,
+      onDone: () => {
+        this.fxGroup.remove(pMesh);
+        this.spawnSparks(dockPos.x, 0.85, dockPos.z, COLOR_PALETTE[color].hex, 5);
+        onDone();
+      },
+    });
+  }
+
+  public pulseDockedVehicle(vehicleId: string, boardedCount: number): void {
+    const mesh = this.vehicleMeshes.get(vehicleId);
+    if (!mesh) return;
+    updateVehicleSeatPips(mesh, boardedCount, true);
+    this.triggerSquash(vehicleId, 0.18, 0.13);
+  }
+
+  public animateVehicleDeparture(vehicleId: string, dockSlotIndex: number): void {
+    const dockPos = getDockSlotPosition(dockSlotIndex);
+    const mesh = this.vehicleMeshes.get(vehicleId);
+    if (mesh) {
+      updateVehicleSeatPips(mesh, 0, false);
+    }
+    this.spawnConfetti(dockPos.x, 1.0, dockPos.z, 28);
+    this.triggerSquash(vehicleId, 0.22, 0.18);
+
+    const exitX = dockPos.x < 0 ? -12.0 : 12.0;
+    this.activeDrives.push({
+      vehicleId,
+      waypoints: [dockPos, { x: exitX, z: DOCK_Z }],
+      segmentIndex: 0,
+      segmentProgress: 0,
+      speed: 24,
+      isVipFlight: false,
+      prevHeading: Math.PI / 2,
+      exhaustTimer: 0,
+      onArrive: () => {
+        const m = this.vehicleMeshes.get(vehicleId);
+        if (m) {
+          m.visible = false;
+        }
+        this.callbacks.onVehicleDeparted(vehicleId);
+      },
+    });
+  }
+
+  private triggerSquash(vehicleId: string, duration = 0.2, intensity = 0.14): void {
+    const existing = this.activeSquashes.find((s) => s.vehicleId === vehicleId);
+    if (existing) {
+      existing.elapsed = 0;
+      existing.duration = duration;
+      existing.intensity = Math.max(existing.intensity, intensity);
+      return;
+    }
+    this.activeSquashes.push({ vehicleId, elapsed: 0, duration, intensity });
+  }
+
+  private spawnExhaust(x: number, z: number, golden = false): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: golden ? 0xfde047 : this.theme.exhaustColor,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const puff = new THREE.Mesh(this.exhaustGeom, mat);
+    puff.position.set(x, 0.35, z);
+    this.fxGroup.add(puff);
+    this.particles.push({
+      mesh: puff,
+      vx: (Math.random() - 0.5) * 0.7,
+      vy: 1.0 + Math.random() * 0.6,
+      vz: (Math.random() - 0.5) * 0.7,
+      life: 0,
+      maxLife: 0.46,
+      kind: 'exhaust',
+    });
+  }
+
+  private spawnSparks(x: number, y: number, z: number, hexColor: string, count = 6): void {
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: hexColor });
+      const spark = new THREE.Mesh(this.sparkGeom, mat);
+      spark.position.set(x, y, z);
+      this.fxGroup.add(spark);
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+      const spd = 2.0 + Math.random() * 2.4;
+      this.particles.push({
+        mesh: spark,
+        vx: Math.cos(a) * spd,
+        vy: 2.2 + Math.random() * 1.8,
+        vz: Math.sin(a) * spd,
+        life: 0,
+        maxLife: 0.36 + Math.random() * 0.14,
+        kind: 'spark',
+      });
+    }
+  }
+
+  public spawnConfetti(x: number, y: number, z: number, count = 24): void {
+    const colors = Object.values(COLOR_PALETTE).map((p) => p.hex);
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: colors[i % colors.length],
+        side: THREE.DoubleSide,
+      });
+      const piece = new THREE.Mesh(this.confettiGeom, mat);
+      piece.position.set(x, y, z);
+      this.fxGroup.add(piece);
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 2.0 + Math.random() * 3.6;
+      this.particles.push({
+        mesh: piece,
+        vx: Math.cos(angle) * spd,
+        vy: 3.8 + Math.random() * 3.4,
+        vz: Math.sin(angle) * spd,
+        life: 0,
+        maxLife: 0.9 + Math.random() * 0.35,
+        kind: 'confetti',
+      });
+    }
+  }
+
+  private animate = (now: number): void => {
+    if (this.disposed) return;
+    this.rafId = requestAnimationFrame(this.animate);
+
+    const dt = Math.min((now - this.lastTime) / 1000, 0.05);
+    this.lastTime = now;
+    this.elapsedTotal += dt;
+
+    this.updateAmbient(dt);
+    this.updateIntroPops(dt);
+    this.updateDrives(dt);
+    this.updateBumps(dt);
+    this.updateSquashes(dt);
+    this.updateSpins(dt);
+    this.updatePassengers(dt);
+    this.updateHops(dt);
+    this.updateParticles(dt);
+
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  private updateAmbient(_dt: number): void {
+    // Gentle breeze sway on park trees
+    for (const t of this.swayingTrees) {
+      t.mesh.rotation.z = Math.sin(this.elapsedTotal * 1.6 + t.phase) * 0.04;
+    }
+
+    // Pulse Gold VIP slot when VIP targeting mode is active
+    const vipSlot = this.dockSlotMeshes.get(0);
+    if (vipSlot) {
+      const scale = this.vipHighlightActive
+        ? 1.04 + Math.sin(this.elapsedTotal * 9) * 0.07
+        : 1;
+      vipSlot.scale.setScalar(scale);
+    }
+
+    this.laneGateIndicators.forEach((ind, idx) => {
+      if (idx === this.activeLaneIndex) {
+        const s = 1.0 + Math.sin(this.elapsedTotal * 6) * 0.12;
+        ind.scale.setScalar(s);
+      } else {
+        ind.scale.setScalar(1);
+      }
+    });
+  }
+
+  private updateIntroPops(dt: number): void {
+    for (let i = this.activeIntroPops.length - 1; i >= 0; i--) {
+      const p = this.activeIntroPops[i];
+      p.elapsed += dt;
+      if (p.elapsed < p.delay) continue;
+
+      const t = Math.min((p.elapsed - p.delay) / p.duration, 1);
+      // Elastic ease-out overshoot
+      const s =
+        t === 1
+          ? 1
+          : 1 + Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * ((2 * Math.PI) / 3)) * 0.25;
+      const clamped = Math.max(0.01, t < 0.15 ? (t / 0.15) * 0.85 : s);
+
+      const mesh = this.vehicleMeshes.get(p.vehicleId);
+      if (mesh) {
+        mesh.scale.setScalar(clamped);
+      }
+
+      if (t >= 1) {
+        if (mesh) mesh.scale.setScalar(1);
+        this.activeIntroPops.splice(i, 1);
+      }
+    }
+  }
+
+  private updatePassengers(dt: number): void {
+    const slideSpeed = 12 * dt;
+    // 1. Top 3 feeder lines smoothly glide downward as passengers feed into the ∞ loop
+    for (const lane of this.managedLanes) {
+      for (const p of lane) {
+        const dx = p.targetX - p.mesh.position.x;
+        const dz = p.targetZ - p.mesh.position.z;
+        const dist = Math.hypot(dx, dz);
+
+        if (dist > 0.02) {
+          const factor = Math.min(slideSpeed, 1);
+          p.mesh.position.x += dx * factor;
+          p.mesh.position.z += dz * factor;
+          const walkBounce = Math.abs(Math.sin(this.elapsedTotal * 18 + p.phaseOffset)) * 0.14;
+          p.mesh.position.y = 0.06 + walkBounce;
+          p.mesh.rotation.z = Math.sin(this.elapsedTotal * 18 + p.phaseOffset) * 0.1;
+        } else {
+          p.mesh.position.x = p.targetX;
+          p.mesh.position.z = p.targetZ;
+          p.mesh.position.y =
+            0.06 + Math.abs(Math.sin(this.elapsedTotal * 2.8 + p.phaseOffset)) * 0.035;
+          p.mesh.rotation.z = 0;
+        }
+      }
+    }
+
+    // 2. Revolving ∞ belt slots move continuously; empty gaps refill when passing under the active top feeder road!
+    if (this.beltVisuals.length > 0) {
+      this.loopScrollDist += dt * 1.85;
+      const feederEntries: readonly Vec2[] = [
+        { x: -3.1, z: -5.0 }, // Left road junction
+        { x: 0, z: -4.15 },   // Center road junction
+        { x: 3.1, z: -5.0 },  // Right road junction
+      ];
+      let anyRefilled = false;
+
+      for (const b of this.beltVisuals) {
+        const { pos } = sampleInfinityLoopAt(b.baseDistance + this.loopScrollDist);
+
+        if (b.mesh) {
+          if (b.entryAnim) {
+            // Smoothly run & hop down from the active top feeder road into the revolving ∞ belt slot!
+            b.entryAnim.elapsed += dt;
+            const t = Math.min(b.entryAnim.elapsed / b.entryAnim.duration, 1);
+            const ease = 1 - Math.pow(1 - t, 3);
+            const targetX = pos.x;
+            const targetZ = pos.z + 0.16;
+            b.mesh.position.x = b.entryAnim.startX + (targetX - b.entryAnim.startX) * ease;
+            b.mesh.position.z = b.entryAnim.startZ + (targetZ - b.entryAnim.startZ) * ease;
+            b.mesh.position.y = 0.04 + Math.sin(t * Math.PI) * 0.72;
+            const popScale = 1 + Math.sin(t * Math.PI) * 0.22;
+            b.mesh.scale.setScalar(popScale);
+            if (t >= 1) {
+              b.mesh.scale.setScalar(1);
+              b.entryAnim = undefined;
+            }
+          } else {
+            b.mesh.position.x = pos.x;
+            // Perspective compensation (+0.16 Z) keeps revolving passengers dead-center inside the ∞ track
+            b.mesh.position.z = pos.z + 0.16;
+            b.mesh.position.y =
+              0.04 + Math.abs(Math.sin(this.elapsedTotal * 12 + b.phaseOffset)) * 0.09;
+            b.mesh.rotation.z = Math.sin(this.elapsedTotal * 12 + b.phaseOffset) * 0.08;
+          }
+        } else if (this.engineRef && this.activeLaneIndex !== null) {
+          // Empty gap! Check if this gap has revolved right under the active top feeder road
+          const entry = feederEntries[this.activeLaneIndex];
+          if (Math.hypot(pos.x - entry.x, pos.z - entry.z) < 0.85) {
+            const refilled = this.engineRef.refillBeltSlot(b.slotIndex);
+            if (refilled) {
+              anyRefilled = true;
+              // Record exact spawn origin on the top feeder road so syncPassengers animates the pour-in!
+              const topOrigin = sampleTopFeederPositions(refilled.fromLane, 1)[0] ?? entry;
+              b.entryAnim = {
+                startX: topOrigin.x,
+                startZ: topOrigin.z,
+                elapsed: 0,
+                duration: 0.26,
+              };
+              this.spawnSparks(entry.x, 0.55, entry.z, COLOR_PALETTE[refilled.color].hex, 4);
+              const ind = this.laneGateIndicators[refilled.fromLane];
+              if (ind) {
+                ind.scale.setScalar(1.42);
+              }
+            }
+          }
+        }
+      }
+
+      if (anyRefilled && this.engineRef) {
+        this.syncPassengers(this.engineRef, false);
+        this.callbacks.onBeltGapRefilled?.();
+      }
+    }
+  }
+
+  private updateDrives(dt: number): void {
+    for (let i = this.activeDrives.length - 1; i >= 0; i--) {
+      const d = this.activeDrives[i];
+      const mesh = this.vehicleMeshes.get(d.vehicleId);
+      if (!mesh) {
+        this.activeDrives.splice(i, 1);
+        continue;
+      }
+
+      const from = d.waypoints[d.segmentIndex];
+      const to = d.waypoints[d.segmentIndex + 1];
+      if (!to) {
+        this.activeDrives.splice(i, 1);
+        d.onArrive();
+        continue;
+      }
+
+      const segLen = Math.max(Math.hypot(to.x - from.x, to.z - from.z), 0.001);
+      d.segmentProgress += (d.speed * dt) / segLen;
+
+      if (d.segmentProgress >= 1) {
+        d.segmentIndex += 1;
+        d.segmentProgress = 0;
+        if (d.segmentIndex >= d.waypoints.length - 1) {
+          this.activeDrives.splice(i, 1);
+          d.onArrive();
+          continue;
+        }
+      }
+
+      const curFrom = d.waypoints[d.segmentIndex];
+      const curTo = d.waypoints[d.segmentIndex + 1];
+      const t = d.segmentProgress;
+      const nx = curFrom.x + (curTo.x - curFrom.x) * t;
+      const nz = curFrom.z + (curTo.z - curFrom.z) * t;
+      const ny = d.isVipFlight ? 0.08 + Math.sin(t * Math.PI) * 2.8 : 0.08;
+
+      mesh.position.set(nx, ny, nz);
+      const targetHeading = Math.atan2(curTo.z - curFrom.z, curTo.x - curFrom.x);
+
+      // Smooth angular turn + cartoon body lean into corners!
+      let diff = targetHeading - d.prevHeading;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const smoothedHeading = d.prevHeading + diff * Math.min(18 * dt, 1);
+      d.prevHeading = smoothedHeading;
+
+      mesh.rotation.y = -smoothedHeading;
+      const body = getBodySubgroup(mesh);
+      body.rotation.x = THREE.MathUtils.clamp(diff * 0.35, -0.22, 0.22);
+
+      d.exhaustTimer += dt;
+      if (d.exhaustTimer > 0.042) {
+        d.exhaustTimer = 0;
+        this.spawnExhaust(
+          nx - Math.cos(smoothedHeading) * 0.65,
+          nz - Math.sin(smoothedHeading) * 0.65,
+          d.isVipFlight
+        );
+      }
+    }
+  }
+
+  private updateBumps(dt: number): void {
+    for (let i = this.activeBumps.length - 1; i >= 0; i--) {
+      const b = this.activeBumps[i];
+      const mesh = this.vehicleMeshes.get(b.vehicleId);
+      b.elapsed += dt;
+      const t = Math.min(b.elapsed / b.duration, 1);
+      const offset = Math.sin(t * Math.PI) * b.distance;
+
+      if (mesh) {
+        mesh.position.set(
+          b.originX + b.dirX * offset,
+          0.08,
+          b.originZ + b.dirZ * offset
+        );
+      }
+
+      if (t >= 1) {
+        if (mesh) {
+          mesh.position.set(b.originX, 0.08, b.originZ);
+        }
+        this.activeBumps.splice(i, 1);
+      }
+    }
+  }
+
+  private updateSquashes(dt: number): void {
+    for (let i = this.activeSquashes.length - 1; i >= 0; i--) {
+      const s = this.activeSquashes[i];
+      s.elapsed += dt;
+      const t = Math.min(s.elapsed / s.duration, 1);
+      const mesh = this.vehicleMeshes.get(s.vehicleId);
+      if (mesh) {
+        const body = getBodySubgroup(mesh);
+        const wave = Math.sin(t * Math.PI * 2) * (1 - t) * s.intensity;
+        body.scale.set(1 + wave, 1 - wave * 1.2, 1 + wave);
+      }
+      if (t >= 1) {
+        if (mesh) {
+          getBodySubgroup(mesh).scale.set(1, 1, 1);
+        }
+        this.activeSquashes.splice(i, 1);
+      }
+    }
+  }
+
+  private updateSpins(dt: number): void {
+    for (let i = this.activeSpins.length - 1; i >= 0; i--) {
+      const s = this.activeSpins[i];
+      s.elapsed += dt;
+      const t = Math.min(s.elapsed / s.duration, 1);
+      const mesh = this.vehicleMeshes.get(s.vehicleId);
+      if (mesh) {
+        mesh.rotation.y = s.baseRotationY + t * Math.PI * 2;
+        mesh.position.y = 0.08 + Math.sin(t * Math.PI) * 0.9;
+      }
+      if (t >= 1) {
+        if (mesh) {
+          mesh.rotation.y = s.baseRotationY;
+          mesh.position.y = 0.08;
+        }
+        this.activeSpins.splice(i, 1);
+      }
+    }
+  }
+
+  private updateHops(dt: number): void {
+    for (let i = this.activeHops.length - 1; i >= 0; i--) {
+      const h = this.activeHops[i];
+      h.elapsed += dt;
+      const t = Math.min(h.elapsed / h.duration, 1);
+      h.mesh.position.lerpVectors(h.start, h.end, t);
+      h.mesh.position.y += Math.sin(t * Math.PI) * 1.25;
+      h.mesh.rotation.y = t * Math.PI * 2;
+
+      if (t >= 1) {
+        this.activeHops.splice(i, 1);
+        h.onDone();
+      }
+    }
+  }
+
+  private updateParticles(dt: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life += dt;
+      const t = p.life / p.maxLife;
+      if (t >= 1) {
+        this.fxGroup.remove(p.mesh);
+        this.particles.splice(i, 1);
+        continue;
+      }
+
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+
+      if (p.kind === 'confetti') {
+        p.vy -= 9.5 * dt;
+        p.mesh.rotation.x += 7 * dt;
+        p.mesh.rotation.y += 5 * dt;
+      } else if (p.kind === 'spark') {
+        p.vy -= 6.5 * dt;
+        p.mesh.scale.setScalar(1 - t);
+        p.mesh.rotation.y += 9 * dt;
+      } else {
+        const s = 1 + t * 1.5;
+        p.mesh.scale.set(s, s, s);
+        const mat = p.mesh.material as THREE.MeshBasicMaterial;
+        mat.opacity = 0.85 * (1 - t);
+      }
+    }
+  }
+
+  private clearGroup(group: THREE.Group): void {
+    while (group.children.length > 0) {
+      group.remove(group.children[0]);
+    }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.handleResize);
+    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentElement === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
