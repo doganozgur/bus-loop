@@ -135,12 +135,13 @@ export interface SceneCallbacks {
 const DOCK_Z = -0.35;
 
 export function getDockSlotPosition(index: number): Vec2 {
-  const spacing = 1.4;
-  const startX = -4.9;
+  const spacing = 1.22;
+  const startX = -4.27;
   return { x: startX + index * spacing, z: DOCK_Z };
 }
 
 function getBodySubgroup(root: THREE.Group): THREE.Object3D {
+  if (root.userData?.bodyGroup) return root.userData.bodyGroup as THREE.Object3D;
   return root.children.find((c) => c.userData?.isBodyGroup) ?? root;
 }
 
@@ -267,12 +268,13 @@ export class GameScene {
 
     this.camera.aspect = aspect;
     if (aspect < 0.72) {
-      const distScale = 0.62 / Math.max(aspect, 0.42);
-      this.camera.position.set(0, 28 * distScale, 13.5 * distScale);
+      const distScale = 0.585 / Math.max(aspect, 0.42);
+      this.camera.position.set(0, 23.8 * distScale, 8.8 * distScale);
+      this.camera.lookAt(0, 0, 2.0);
     } else {
-      this.camera.position.set(0, 27.5, 13.5);
+      this.camera.position.set(0, 22.2, 9.6);
+      this.camera.lookAt(0, 0, 2.0);
     }
-    this.camera.lookAt(0, 0, 2.15);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   };
@@ -613,7 +615,7 @@ export class GameScene {
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       const plane = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.18, 1.68),
+        new THREE.PlaneGeometry(1.06, 1.58),
         new THREE.MeshBasicMaterial({ map: tex, transparent: true })
       );
       plane.rotation.x = -Math.PI / 2;
@@ -1148,10 +1150,10 @@ export class GameScene {
 
     this.activeHops.push({
       mesh: pMesh,
-      start: new THREE.Vector3(startPos.x, 0.1, startPos.z + 0.16),
-      end: new THREE.Vector3(dockPos.x, 0.52, dockPos.z),
+      start: new THREE.Vector3(startPos.x, 0.06, startPos.z + 0.16),
+      end: new THREE.Vector3(dockPos.x, 0.06, dockPos.z),
       elapsed: 0,
-      duration: 0.11,
+      duration: 0.18,
       onDone: () => {
         this.fxGroup.remove(pMesh);
         this.spawnSparks(dockPos.x, 0.85, dockPos.z, COLOR_PALETTE[color].hex, 5);
@@ -1517,15 +1519,15 @@ export class GameScene {
           p.mesh.position.x += dx * factor;
           p.mesh.position.z += dz * factor;
           p.mesh.rotation.y = Math.atan2(dx, dz);
-          const walkBounce = Math.abs(Math.sin(this.elapsedTotal * 18 + p.phaseOffset)) * 0.12;
-          p.mesh.position.y = 0.06 + walkBounce;
-          p.mesh.rotation.z = Math.sin(this.elapsedTotal * 18 + p.phaseOffset) * 0.08;
-          animatePassengerLimbs(p.mesh, this.elapsedTotal * 18 + p.phaseOffset, true);
+          const runPhase = this.elapsedTotal * 22 + p.phaseOffset;
+          const runBob = Math.abs(Math.sin(runPhase)) * 0.02;
+          p.mesh.position.y = 0.05 + runBob;
+          p.mesh.rotation.z = Math.sin(runPhase) * 0.025;
+          animatePassengerLimbs(p.mesh, runPhase, true);
         } else {
           p.mesh.position.x = p.targetX;
           p.mesh.position.z = p.targetZ;
-          p.mesh.position.y =
-            0.06 + Math.abs(Math.sin(this.elapsedTotal * 2.8 + p.phaseOffset)) * 0.025;
+          p.mesh.position.y = 0.05;
           p.mesh.rotation.z = 0;
           animatePassengerLimbs(p.mesh, 0, false);
         }
@@ -1554,17 +1556,19 @@ export class GameScene {
 
         if (b.mesh) {
           if (b.entryAnim) {
-            // Clean, subtle step down from the front of the active feeder road onto the revolving round belt
+            // Smooth grounded sprint from the front of the active feeder road onto the revolving round belt
             b.entryAnim.elapsed += dt;
             const t = Math.min(b.entryAnim.elapsed / b.entryAnim.duration, 1);
             const ease = 1 - Math.pow(1 - t, 2);
             const targetX = pos.x;
             const targetZ = pos.z + 0.16;
+            const runPhase = this.elapsedTotal * 24 + b.phaseOffset;
             b.mesh.position.x = b.entryAnim.startX + (targetX - b.entryAnim.startX) * ease;
             b.mesh.position.z = b.entryAnim.startZ + (targetZ - b.entryAnim.startZ) * ease;
-            b.mesh.position.y = 0.04 + Math.sin(t * Math.PI) * 0.18;
+            b.mesh.position.y = 0.04 + Math.abs(Math.sin(runPhase)) * 0.018;
             b.mesh.rotation.y = Math.atan2(targetX - b.entryAnim.startX, targetZ - b.entryAnim.startZ);
-            animatePassengerLimbs(b.mesh, this.elapsedTotal * 20 + b.phaseOffset, true);
+            b.mesh.rotation.z = Math.sin(runPhase) * 0.025;
+            animatePassengerLimbs(b.mesh, runPhase, true);
             if (t >= 1) {
               b.entryAnim = undefined;
             }
@@ -1573,9 +1577,9 @@ export class GameScene {
             // Perspective compensation (+0.16 Z) keeps running passengers centered on the track
             b.mesh.position.z = pos.z + 0.16;
             b.mesh.rotation.y = Math.atan2(tangent.x, tangent.z);
-            const runPhase = this.elapsedTotal * 16 + b.phaseOffset;
-            b.mesh.position.y = 0.04 + Math.abs(Math.sin(runPhase)) * 0.085;
-            b.mesh.rotation.z = Math.sin(runPhase) * 0.06;
+            const runPhase = this.elapsedTotal * 22 + b.phaseOffset;
+            b.mesh.position.y = 0.04 + Math.abs(Math.sin(runPhase)) * 0.018;
+            b.mesh.rotation.z = Math.sin(runPhase) * 0.025;
             animatePassengerLimbs(b.mesh, runPhase, true);
           }
         } else if (
@@ -1775,8 +1779,11 @@ export class GameScene {
       h.elapsed += dt;
       const t = Math.min(h.elapsed / h.duration, 1);
       h.mesh.position.lerpVectors(h.start, h.end, t);
-      h.mesh.position.y += Math.sin(t * Math.PI) * 1.25;
-      h.mesh.rotation.y = t * Math.PI * 2;
+      const runPhase = this.elapsedTotal * 28 + i * 1.3;
+      h.mesh.position.y = 0.05 + Math.abs(Math.sin(runPhase)) * 0.02;
+      h.mesh.rotation.y = Math.atan2(h.end.x - h.start.x, h.end.z - h.start.z);
+      h.mesh.rotation.z = Math.sin(runPhase) * 0.03;
+      animatePassengerLimbs(h.mesh, runPhase, true);
 
       if (t >= 1) {
         this.activeHops.splice(i, 1);

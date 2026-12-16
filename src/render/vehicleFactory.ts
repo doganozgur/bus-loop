@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COLOR_PALETTE, GameColor, VehicleSize } from '../engine/types';
+import { COLOR_PALETTE, GameColor, VEHICLE_SPECS, VehicleSize } from '../engine/types';
 
 const arrowTextureCache = new Map<string, THREE.CanvasTexture>();
 let contactShadowTexture: THREE.CanvasTexture | null = null;
@@ -192,17 +192,28 @@ export function createVehicleMesh(
   color: GameColor,
   size: VehicleSize,
   length: number,
-  width: number,
+  _width: number,
   _capacity: number,
   colorblindMode: boolean,
   mysteryHidden = false
 ): THREE.Group {
   const root = new THREE.Group();
-  root.userData = { vehicleId: id };
+
+  // Compute uniform scale from actual vehicle length vs base spec so height, wheels,
+  // bevels, lights, and shadows scale 100% proportionally while keeping root.scale & bodyGroup.scale = 1.
+  const baseSpec = VEHICLE_SPECS[size];
+  const uniformScale = Math.max(length / baseSpec.length, 0.1);
+  const baseLength = baseSpec.length;
+  const baseWidth = baseSpec.width;
+
+  const scaleGroup = new THREE.Group();
+  scaleGroup.scale.setScalar(uniformScale);
+  scaleGroup.userData = { vehicleId: id };
+  root.add(scaleGroup);
 
   // Soft contact shadow directly on the asphalt/concrete
   const shadowPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(length * 1.24, width * 1.38),
+    new THREE.PlaneGeometry(baseLength * 1.24, baseWidth * 1.38),
     new THREE.MeshBasicMaterial({
       map: getContactShadowTexture(),
       transparent: true,
@@ -211,12 +222,13 @@ export function createVehicleMesh(
   );
   shadowPlane.rotation.x = -Math.PI / 2;
   shadowPlane.position.y = 0.015;
-  root.add(shadowPlane);
+  scaleGroup.add(shadowPlane);
 
   // Animated body subgroup (for squash-and-stretch, corner lean, and bounce without moving shadow)
   const bodyGroup = new THREE.Group();
   bodyGroup.userData = { vehicleId: id, isBodyGroup: true };
-  root.add(bodyGroup);
+  scaleGroup.add(bodyGroup);
+  root.userData = { vehicleId: id, bodyGroup };
 
   const palette = COLOR_PALETTE[color];
   const bodyColor = new THREE.Color(palette.hex);
@@ -233,11 +245,11 @@ export function createVehicleMesh(
     metalness: 0.1,
   });
   const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    emissive: 0x0c4a6e,
-    emissiveIntensity: 0.35,
-    roughness: 0.1,
-    metalness: 0.55,
+    color: 0x334155,
+    roughness: 0.38,
+    metalness: 0.18,
+    transparent: true,
+    opacity: 0.72,
   });
   const wheelMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
@@ -264,7 +276,7 @@ export function createVehicleMesh(
   const bodyHeight = size === 'bus' ? 0.56 : size === 'van' ? 0.49 : 0.38;
 
   // Rounded lower chassis
-  const lowerGeom = createRoundedBoxGeometry(length, bodyHeight * 0.58, width, 0.16, 0.045);
+  const lowerGeom = createRoundedBoxGeometry(baseLength, bodyHeight * 0.58, baseWidth, 0.16, 0.045);
   const lowerMesh = new THREE.Mesh(lowerGeom, bodyMat);
   lowerMesh.position.y = bodyHeight * 0.29 + 0.12;
   lowerMesh.castShadow = true;
@@ -273,17 +285,17 @@ export function createVehicleMesh(
   bodyGroup.add(lowerMesh);
 
   // Rounded lower skirt / bumper trim
-  const bumperGeom = createRoundedBoxGeometry(length + 0.03, 0.1, width + 0.025, 0.14, 0.02);
+  const bumperGeom = createRoundedBoxGeometry(baseLength + 0.03, 0.1, baseWidth + 0.025, 0.14, 0.02);
   const bumperMesh = new THREE.Mesh(bumperGeom, accentMat);
   bumperMesh.position.y = 0.15;
   bumperMesh.userData = { vehicleId: id, isAccent: true };
   bodyGroup.add(bumperMesh);
 
   // Rounded upper cabin
-  const cabinLength = size === 'car' ? length * 0.62 : size === 'van' ? length * 0.84 : length * 0.92;
+  const cabinLength = size === 'car' ? baseLength * 0.62 : size === 'van' ? baseLength * 0.84 : baseLength * 0.92;
   const cabinHeight = bodyHeight * 0.56;
-  const cabinOffsetX = size === 'car' ? -length * 0.06 : size === 'van' ? -length * 0.03 : 0;
-  const cabinGeom = createRoundedBoxGeometry(cabinLength, cabinHeight, width * 0.9, 0.14, 0.045);
+  const cabinOffsetX = size === 'car' ? -baseLength * 0.06 : size === 'van' ? -baseLength * 0.03 : 0;
+  const cabinGeom = createRoundedBoxGeometry(cabinLength, cabinHeight, baseWidth * 0.9, 0.14, 0.045);
   const cabinMesh = new THREE.Mesh(cabinGeom, bodyMat);
   cabinMesh.position.set(cabinOffsetX, bodyHeight * 0.56 + cabinHeight / 2 + 0.09, 0);
   cabinMesh.castShadow = true;
@@ -291,28 +303,28 @@ export function createVehicleMesh(
   cabinMesh.userData = { vehicleId: id, isPaintable: true };
   bodyGroup.add(cabinMesh);
 
-  // Front & rear glossy windshields
+  // Subtle tinted front & rear windshields
   const windY = bodyHeight * 0.56 + cabinHeight * 0.46 + 0.09;
   const frontWind = new THREE.Mesh(
-    new THREE.BoxGeometry(0.08, cabinHeight * 0.64, width * 0.74),
+    new THREE.BoxGeometry(0.045, cabinHeight * 0.54, baseWidth * 0.68),
     glassMat
   );
-  frontWind.position.set(cabinOffsetX + cabinLength / 2 - 0.01, windY, 0);
+  frontWind.position.set(cabinOffsetX + cabinLength / 2 - 0.022, windY, 0);
   frontWind.rotation.z = size === 'car' ? 0.18 : 0.08;
   frontWind.userData = { vehicleId: id, isGlass: true };
   bodyGroup.add(frontWind);
 
   const rearWind = new THREE.Mesh(
-    new THREE.BoxGeometry(0.06, cabinHeight * 0.56, width * 0.7),
+    new THREE.BoxGeometry(0.04, cabinHeight * 0.46, baseWidth * 0.64),
     glassMat
   );
-  rearWind.position.set(cabinOffsetX - cabinLength / 2 + 0.01, windY, 0);
+  rearWind.position.set(cabinOffsetX - cabinLength / 2 + 0.02, windY, 0);
   rearWind.userData = { vehicleId: id, isGlass: true };
   bodyGroup.add(rearWind);
 
-  // Side windows strip
+  // Subtle flush side windows strip
   const sideWin = new THREE.Mesh(
-    new THREE.BoxGeometry(cabinLength * 0.76, cabinHeight * 0.5, width * 0.91),
+    new THREE.BoxGeometry(cabinLength * 0.7, cabinHeight * 0.4, baseWidth * 0.905),
     glassMat
   );
   sideWin.position.set(cabinOffsetX, windY, 0);
@@ -327,7 +339,7 @@ export function createVehicleMesh(
     metalness: 0.05,
   });
   const roofMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(cabinLength * 0.88, width * 0.76),
+    new THREE.PlaneGeometry(cabinLength * 0.88, baseWidth * 0.76),
     roofMat
   );
   roofMesh.rotation.x = -Math.PI / 2;
@@ -359,12 +371,12 @@ export function createVehicleMesh(
   for (const side of [-1, 1]) {
     const hl = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), headlightMat);
     hl.scale.set(0.55, 0.85, 1.1);
-    hl.position.set(length / 2 - 0.01, 0.24, side * (width * 0.31));
+    hl.position.set(baseLength / 2 - 0.01, 0.24, side * (baseWidth * 0.31));
     hl.userData = { vehicleId: id, isLight: true };
     bodyGroup.add(hl);
 
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.052, 0.08), taillightMat);
-    tl.position.set(-length / 2 - 0.008, 0.23, side * (width * 0.31));
+    tl.position.set(-baseLength / 2 - 0.008, 0.23, side * (baseWidth * 0.31));
     tl.userData = { vehicleId: id, isLight: true };
     bodyGroup.add(tl);
   }
@@ -377,18 +389,18 @@ export function createVehicleMesh(
 
   const wheelOffsetsX =
     size === 'bus'
-      ? [-length * 0.34, 0, length * 0.34]
-      : [-length * 0.3, length * 0.3];
+      ? [-baseLength * 0.34, 0, baseLength * 0.34]
+      : [-baseLength * 0.3, baseLength * 0.3];
 
   for (const wx of wheelOffsetsX) {
     for (const side of [-1, 1]) {
       const wheel = new THREE.Mesh(wheelGeom, wheelMat);
-      wheel.position.set(wx, 0.13, side * (width / 2 - 0.02));
+      wheel.position.set(wx, 0.13, side * (baseWidth / 2 - 0.02));
       wheel.castShadow = true;
       bodyGroup.add(wheel);
 
       const hub = new THREE.Mesh(hubGeom, hubMat);
-      hub.position.set(wx, 0.13, side * (width / 2 - 0.02));
+      hub.position.set(wx, 0.13, side * (baseWidth / 2 - 0.02));
       bodyGroup.add(hub);
     }
   }
@@ -499,20 +511,20 @@ export function animatePassengerLimbs(
   if (isRunning) {
     const s = Math.sin(phase);
     const c = Math.cos(phase);
-    leftLeg.rotation.x = s * 1.1;
-    leftLeg.position.z = s * 0.085;
-    leftLeg.position.y = 0.15 + Math.max(0, c) * 0.045;
+    leftLeg.rotation.x = s * 1.25;
+    leftLeg.position.z = s * 0.09;
+    leftLeg.position.y = 0.15 + Math.max(0, c) * 0.025;
 
-    rightLeg.rotation.x = -s * 1.1;
-    rightLeg.position.z = -s * 0.085;
-    rightLeg.position.y = 0.15 + Math.max(0, -c) * 0.045;
+    rightLeg.rotation.x = -s * 1.25;
+    rightLeg.position.z = -s * 0.09;
+    rightLeg.position.y = 0.15 + Math.max(0, -c) * 0.025;
 
-    leftArm.rotation.x = -s * 0.95;
-    rightArm.rotation.x = s * 0.95;
+    leftArm.rotation.x = -s * 1.1;
+    rightArm.rotation.x = s * 1.1;
 
     if (upperBody) {
-      upperBody.rotation.x = 0.14;
-      upperBody.rotation.y = s * 0.12;
+      upperBody.rotation.x = 0.22;
+      upperBody.rotation.y = s * 0.14;
     }
   } else {
     leftLeg.rotation.x = 0;

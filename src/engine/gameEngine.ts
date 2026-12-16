@@ -13,8 +13,9 @@ import {
   EscapeCheckResult,
   GameColor,
   GamePhase,
+  getScaledVehicleSpecs,
+  getVehicleScaleForCount,
   LevelDef,
-  VEHICLE_SPECS,
   VehicleState,
 } from './types';
 
@@ -69,11 +70,13 @@ export class GameEngine {
     this.movesCount = 0;
 
     const rawWaves = level.waves && level.waves.length > 0 ? level.waves : [level.vehicles];
+    const vehicleScale =
+      level.vehicleScale ?? getVehicleScaleForCount(rawWaves[0]?.length ?? 1);
     this.totalWaves = rawWaves.length;
     this.waveIndex = 0;
     this.allWaves = rawWaves.map((waveDefs) =>
       waveDefs.map((v) => {
-        const spec = VEHICLE_SPECS[v.size];
+        const spec = getScaledVehicleSpecs(v.size, vehicleScale);
         return {
           ...v,
           capacity: spec.capacity,

@@ -40,10 +40,41 @@ export interface VehicleDimensions {
 }
 
 export const VEHICLE_SPECS: Record<VehicleSize, VehicleDimensions> = {
-  car: { length: 0.82, width: 0.46, capacity: 16 },
-  van: { length: 1.12, width: 0.49, capacity: 24 },
-  bus: { length: 1.5, width: 0.52, capacity: 40 },
+  car: { length: 0.86, width: 0.54, capacity: 16 },
+  van: { length: 1.14, width: 0.57, capacity: 24 },
+  bus: { length: 1.48, width: 0.6, capacity: 40 },
 };
+
+/**
+ * Dynamically scales vehicle dimensions based on how many vehicles are on the lot:
+ * - Lower vehicle counts (<= 26, e.g. early levels) scale up to 1.26x for chunky, readable proportions
+ * - High/mega vehicle counts (50..70, e.g. Level 95..200) scale smoothly down to 0.85x
+ *   so every vehicle fits comfortably inside the perspective viewport with zero corner overflow.
+ */
+export function getVehicleScaleForCount(vehicleCount: number): number {
+  const minCount = 24;
+  const maxCount = 70;
+  const maxScale = 1.14;
+  const minScale = 0.72;
+
+  if (vehicleCount <= minCount) return maxScale;
+  if (vehicleCount >= maxCount) return minScale;
+
+  const t = (vehicleCount - minCount) / (maxCount - minCount);
+  return Number((minScale + (maxScale - minScale) * Math.pow(1 - t, 1.1)).toFixed(3));
+}
+
+export function getScaledVehicleSpecs(
+  size: VehicleSize,
+  scale = 1
+): VehicleDimensions {
+  const base = VEHICLE_SPECS[size];
+  return {
+    length: Number((base.length * scale).toFixed(4)),
+    width: Number((base.width * scale).toFixed(4)),
+    capacity: base.capacity,
+  };
+}
 
 export interface ColorPaletteEntry {
   hex: string;
@@ -110,6 +141,8 @@ export interface LevelDef {
   loopShape: LoopShape;
   /** Environment prop flavor around loop */
   scenery: 'shelters' | 'benches';
+  /** Optional uniform scale multiplier derived from vehicle count (1.0..1.42) */
+  vehicleScale?: number;
   /** Wave 0 vehicles (always immediately on the parking lot) */
   vehicles: VehicleDef[];
   /** Optional multi-wave vehicle batches (includes wave 0 as waves[0]) for mega levels up to 10,000 passengers */

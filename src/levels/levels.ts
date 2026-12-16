@@ -2,6 +2,8 @@ import { checkTwoVehiclesOverlap, checkVehicleEscape } from '../engine/collision
 import { createRng } from '../engine/passengerLoop';
 import {
   GameColor,
+  getScaledVehicleSpecs,
+  getVehicleScaleForCount,
   LevelDef,
   VEHICLE_SPECS,
   VehicleDef,
@@ -10,6 +12,46 @@ import {
 } from '../engine/types';
 
 export const MAX_LEVEL = 200;
+
+/**
+ * Exact perspective-tapered viewport safe bounds on the parking lot ground plane (y = 0).
+ * Checks all 4 actual OBB corners of a vehicle so not even a single bumper pixel can clip
+ * out of the left/right/bottom screen corners or hide behind bottom booster buttons.
+ * - Top of lot (z = 1.15): |x| <= 4.90
+ * - Bottom of lot (z = 8.85): |x| <= 4.45 (accounts for perspective foreshortening!)
+ */
+export function fitsSafeViewportBounds(
+  x: number,
+  z: number,
+  length: number,
+  width: number,
+  angle: number,
+  margin = 0
+): boolean {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const ux = cos * (length / 2);
+  const uz = sin * (length / 2);
+  const vx = -sin * (width / 2);
+  const vz = cos * (width / 2);
+
+  const corners = [
+    [x + ux + vx, z + uz + vz],
+    [x + ux - vx, z + uz - vz],
+    [x - ux + vx, z - uz + vz],
+    [x - ux - vx, z - uz - vz],
+  ];
+
+  const minZ = 1.2 + margin;
+  const maxZ = 7.15 - margin;
+  for (const [cx, cz] of corners) {
+    if (cz < minZ || cz > maxZ) return false;
+    const tZ = Math.max(0, Math.min(1, (cz - 1.2) / (7.15 - 1.2)));
+    const maxX = 4.25 - tZ * 0.3 - margin;
+    if (Math.abs(cx) > maxX) return false;
+  }
+  return true;
+}
 
 const DEG = Math.PI / 180;
 const UP = -Math.PI / 2;
@@ -31,17 +73,18 @@ const ALL_COLORS: GameColor[] = [
 
 /**
  * Exact passenger target for each level (1..200) as a multiple of 8,
- * calibrated directly to Bus Fever Party's single-screen progression:
- * - Level 1: 200 passengers (~10 vehicles)
- * - Level 107: 1,584 passengers (~56 vehicles — exact match!)
+ * ensuring every single level has enough vehicles to fill the parking lot:
+ * - Level 1: 480 passengers (~24 vehicles — full lot from Level 1!)
+ * - Level 4: 512 passengers (~26 vehicles)
+ * - Level 107: 1,584 passengers (~56 vehicles)
  * - Level 200: 2,000 passengers (~69 vehicles — all on ONE screen, zero waves!)
  */
 export function getTargetPassengersForLevel(levelId: number): number {
   const lv = Math.max(1, Math.min(levelId, MAX_LEVEL));
   if (lv <= 107) {
-    const stepsTo107 = (1584 - 200) / 8; // 173 exact steps of 8
+    const stepsTo107 = (1584 - 480) / 8; // 138 exact steps of 8
     const step = Math.round(((lv - 1) / 106) * stepsTo107);
-    return 200 + step * 8;
+    return 480 + step * 8;
   }
   const extraSteps = (2000 - 1584) / 8; // 52 exact steps of 8
   const step = Math.round(((lv - 107) / (MAX_LEVEL - 107)) * extraSteps);
@@ -49,9 +92,9 @@ export function getTargetPassengersForLevel(levelId: number): number {
 }
 
 /**
- * Decomposes `targetPassengers` (a multiple of 8, 200..2,000) into an exact,
+ * Decomposes `targetPassengers` (a multiple of 8, 480..2,000) into an exact,
  * well-balanced mixed fleet of genuine fixed-capacity vehicles (car=16, van=24, bus=40),
- * matching Bus Fever Party's Lv 107 ratio (~23 buses, ~17 vans, ~16 cars = 56 vehicles).
+ * keeping every level dense enough to fill the screen (~24 vehicles on Lv 1 -> ~69 on Lv 200).
  */
 function buildVehicleFleetForLevel(levelId: number, targetPassengers: number): VehicleSize[] {
   const buses: VehicleSize[] = [];
@@ -59,12 +102,12 @@ function buildVehicleFleetForLevel(levelId: number, targetPassengers: number): V
   const cars: VehicleSize[] = [];
   let rem = targetPassengers;
 
-  // Ramp bus capacity share from 20% (Lv 1) -> 58% (Lv 107, ~23 buses) -> 62% (Lv 200)
+  // Ramp bus capacity share from 15% (Lv 1) -> 58% (Lv 107, ~23 buses) -> 62% (Lv 200)
   const busShare =
     levelId === 1
-      ? 0.2
+      ? 0.15
       : levelId <= 107
-        ? 0.22 + ((levelId - 1) / 106) * 0.36
+        ? 0.16 + ((levelId - 1) / 106) * 0.42
         : 0.58 + ((levelId - 107) / (MAX_LEVEL - 107)) * 0.04;
   const targetBusPassengers = Math.floor((targetPassengers * busShare) / 40) * 40;
   let busPassengers = 0;
@@ -130,12 +173,15 @@ function buildVehicleFleetForLevel(levelId: number, targetPassengers: number): V
  * - `peelLayers`: how many sequential unlocking layers are required to clear the whole board
  * - `acyclic`: true if 100% cycle-free
  */
-export function measureLabyrinthComplexity(defs: VehicleDef[]): {
+export function measureLabyrinthComplexity(
+  defs: VehicleDef[],
+  vehicleScale = getVehicleScaleForCount(defs.length)
+): {
   initialFreeCount: number;
   peelLayers: number;
   acyclic: boolean;
 } {
-  const sim = toVehicleStates(defs);
+  const sim = toVehicleStates(defs, vehicleScale);
   let peeled = 0;
   let layers = 0;
   let initialFreeCount = 0;
@@ -163,9 +209,9 @@ function getDifficultyFactor(levelId: number): number {
   return Math.max(0, Math.min(1, (levelId - 1) / 80));
 }
 
-function toVehicleStates(defs: VehicleDef[]): VehicleState[] {
+function toVehicleStates(defs: VehicleDef[], vehicleScale = 1): VehicleState[] {
   return defs.map((v) => {
-    const spec = VEHICLE_SPECS[v.size];
+    const spec = getScaledVehicleSpecs(v.size, vehicleScale);
     return {
       ...v,
       capacity: spec.capacity,
@@ -183,11 +229,11 @@ function toVehicleStates(defs: VehicleDef[]): VehicleState[] {
  * interlocking dependencies: simulates peeling all vehicles; if a deadlock cycle
  * occurs among remaining vehicles, flips one vehicle's direction (180°) to unlock it.
  */
-function ensureAcyclicLabyrinth(defs: VehicleDef[]): VehicleDef[] {
+function ensureAcyclicLabyrinth(defs: VehicleDef[], vehicleScale = 1): VehicleDef[] {
   const result = defs.map((d) => ({ ...d }));
 
   for (let pass = 0; pass < result.length * 2; pass++) {
-    const sim = toVehicleStates(result);
+    const sim = toVehicleStates(result, vehicleScale);
     let peeled = 0;
     let progress = true;
 
@@ -207,13 +253,17 @@ function ensureAcyclicLabyrinth(defs: VehicleDef[]): VehicleDef[] {
       return result; // 100% cycle-free!
     }
 
-    // Break deadlock cycle by flipping the outermost stuck straight vehicle
+    // Break deadlock cycle by flipping an outermost stuck vehicle (preferring one that actually frees up when flipped)
     const stuck = sim.filter((v) => v.status === 'parked');
     stuck.sort(
       (a, b) =>
         Math.hypot(b.x, b.z - 5.4) - Math.hypot(a.x, a.z - 5.4)
     );
-    const victim = stuck[0];
+    const victim =
+      stuck.find((cand) => {
+        const flipped = { ...cand, angle: cand.angle + Math.PI };
+        return checkVehicleEscape(flipped, sim).canEscape;
+      }) ?? stuck[pass % stuck.length];
     const targetDef = result.find((d) => d.id === victim.id);
     if (targetDef) {
       targetDef.angle = targetDef.angle + Math.PI;
@@ -233,7 +283,8 @@ function ensureAcyclicLabyrinth(defs: VehicleDef[]): VehicleDef[] {
 function optimizeDirectionsForDifficulty(
   baseDefs: VehicleDef[],
   levelId: number,
-  rng: () => number
+  rng: () => number,
+  vehicleScale = 1
 ): VehicleDef[] {
   const diff = getDifficultyFactor(levelId);
   const targetMinLayers = Math.round(2 + diff * 5); // 2 on Lv1 -> 7 on Lv80+
@@ -241,7 +292,7 @@ function optimizeDirectionsForDifficulty(
   const inwardProb = 0.38 + diff * 0.52; // 38% inward on Lv1 -> 90% inward on Lv80+
 
   const scoreLayout = (defs: VehicleDef[]): number => {
-    const m = measureLabyrinthComplexity(defs);
+    const m = measureLabyrinthComplexity(defs, vehicleScale);
     if (!m.acyclic) return -9999;
     // Reward deeper peel layers up to/beyond target, and penalize too many free exits on hard levels
     const layerScore =
@@ -255,7 +306,7 @@ function optimizeDirectionsForDifficulty(
     return layerScore - freePenalty;
   };
 
-  let best = ensureAcyclicLabyrinth(baseDefs);
+  let best = ensureAcyclicLabyrinth(baseDefs, vehicleScale);
   let bestScore = scoreLayout(best);
 
   const trials = baseDefs.length >= 40 ? 2 : diff >= 0.25 ? 4 : 2;
@@ -274,7 +325,7 @@ function optimizeDirectionsForDifficulty(
       return { ...v, angle };
     });
 
-    const acyclic = ensureAcyclicLabyrinth(candidate);
+    const acyclic = ensureAcyclicLabyrinth(candidate, vehicleScale);
     const s = scoreLayout(acyclic);
     if (s > bestScore) {
       bestScore = s;
@@ -294,13 +345,18 @@ function layoutInterlockingLabyrinth(
   sizes: VehicleSize[],
   colors: GameColor[],
   rng: () => number,
-  mode: 'tbone' | 'spiral' | 'fortress'
+  mode: 'tbone' | 'spiral' | 'fortress',
+  vehicleScale = 1
 ): VehicleDef[] {
-  const GRID_COLS = 15;
-  const GRID_ROWS = 12;
-  const CELL = 0.6;
-  const originX = -((GRID_COLS - 1) / 2) * CELL; // -4.20
-  const originZ = 2.0; // rows 0..11 -> z = 2.00 .. 8.60 (strictly inside safe box!)
+  // Generous cell spacing on lower-count levels so vehicles don't look glued together;
+  // smoothly compacts on high-density levels so everything still fits on one screen.
+  const density = Math.max(0, Math.min(1, (sizes.length - 22) / 30));
+  const cellFactor = 0.72 - density * 0.08; // 0.72 on Lv1..10 -> 0.64 on 52+ vehicles (clean gap around 0.60 width)
+  const CELL = cellFactor * vehicleScale;
+  const GRID_COLS = Math.min(15, Math.max(6, Math.floor(8.0 / CELL)));
+  const GRID_ROWS = Math.min(12, Math.max(5, Math.floor(5.6 / CELL)));
+  const originX = -((GRID_COLS - 1) / 2) * CELL;
+  const originZ = 4.2 - ((GRID_ROWS - 1) / 2) * CELL;
   const diff = getDifficultyFactor(levelId);
 
   const occupied: boolean[][] = Array.from({ length: GRID_ROWS }, () =>
@@ -337,6 +393,7 @@ function layoutInterlockingLabyrinth(
 
   for (let i = 0; i < sortedSizes.length; i++) {
     const size = sortedSizes[i];
+    const spec = getScaledVehicleSpecs(size, vehicleScale);
     const spanLen = size === 'bus' ? 3 : 2;
     const isFortressWall = mode === 'fortress' && size !== 'car';
 
@@ -351,6 +408,9 @@ function layoutInterlockingLabyrinth(
       for (let c = 0; c < GRID_COLS; c++) {
         // Horizontal candidate
         if (canPlace(c, r, spanLen, 1)) {
+          const candX = originX + (c + (spanLen - 1) / 2) * CELL;
+          const candZ = originZ + r * CELL;
+          if (!fitsSafeViewportBounds(candX, candZ, spec.length, spec.width, 0)) continue;
           const midC = c + (spanLen - 1) / 2;
           const distFromCenter = Math.hypot(midC - centerC, r - centerR);
           const adj = countNeighbors(occupied, c, r, spanLen, 1);
@@ -359,25 +419,28 @@ function layoutInterlockingLabyrinth(
           let modeScore = 0;
           if (mode === 'fortress') {
             modeScore = isFortressWall
-              ? (isEdgeRow ? 3.2 : -1.2) + distFromCenter * 0.55
-              : -distFromCenter * 1.45;
+              ? (isEdgeRow ? 2.8 : -1.0) + distFromCenter * 0.5
+              : -distFromCenter * 1.05;
           } else if (mode === 'spiral') {
             modeScore =
-              -distFromCenter * 1.15 +
-              (Math.abs(r - centerR) >= Math.abs(midC - centerC) ? 1.8 : 0);
+              -distFromCenter * 0.72 +
+              (Math.abs(r - centerR) >= Math.abs(midC - centerC) ? 1.45 : 0);
           } else {
-            modeScore = -distFromCenter * 1.15 + ((r + c) % 2 === 0 ? 1.1 : 0);
+            modeScore = -distFromCenter * 0.68 + ((r + c) % 2 === 0 ? 0.9 : 0);
           }
 
           candidates.push({
             c,
             r,
             horiz: true,
-            score: modeScore + adj * (0.75 + diff * 0.5) + rng() * 0.85,
+            score: modeScore + adj * (0.15 + diff * 0.35) + rng() * 1.25,
           });
         }
         // Vertical candidate
         if (canPlace(c, r, 1, spanLen)) {
+          const candX = originX + c * CELL;
+          const candZ = originZ + (r + (spanLen - 1) / 2) * CELL;
+          if (!fitsSafeViewportBounds(candX, candZ, spec.length, spec.width, Math.PI / 2)) continue;
           const midR = r + (spanLen - 1) / 2;
           const distFromCenter = Math.hypot(c - centerC, midR - centerR);
           const adj = countNeighbors(occupied, c, r, 1, spanLen);
@@ -386,21 +449,21 @@ function layoutInterlockingLabyrinth(
           let modeScore = 0;
           if (mode === 'fortress') {
             modeScore = isFortressWall
-              ? (isEdgeCol ? 3.2 : -1.2) + distFromCenter * 0.55
-              : -distFromCenter * 1.45;
+              ? (isEdgeCol ? 2.8 : -1.0) + distFromCenter * 0.5
+              : -distFromCenter * 1.05;
           } else if (mode === 'spiral') {
             modeScore =
-              -distFromCenter * 1.15 +
-              (Math.abs(c - centerC) > Math.abs(midR - centerR) ? 1.8 : 0);
+              -distFromCenter * 0.72 +
+              (Math.abs(c - centerC) > Math.abs(midR - centerR) ? 1.45 : 0);
           } else {
-            modeScore = -distFromCenter * 1.15 + ((r + c) % 2 === 1 ? 1.1 : 0);
+            modeScore = -distFromCenter * 0.68 + ((r + c) % 2 === 1 ? 0.9 : 0);
           }
 
           candidates.push({
             c,
             r,
             horiz: false,
-            score: modeScore + adj * (0.75 + diff * 0.5) + rng() * 0.85,
+            score: modeScore + adj * (0.15 + diff * 0.35) + rng() * 1.25,
           });
         }
       }
@@ -444,7 +507,7 @@ function layoutInterlockingLabyrinth(
     });
   }
 
-  return optimizeDirectionsForDifficulty(vehicles, levelId, rng);
+  return optimizeDirectionsForDifficulty(vehicles, levelId, rng, vehicleScale);
 }
 
 /**
@@ -454,10 +517,11 @@ function layoutInterlockingLabyrinth(
 function assignMysteryCovers(
   defs: VehicleDef[],
   levelId: number,
-  rng: () => number
+  rng: () => number,
+  vehicleScale = 1
 ): VehicleDef[] {
   if (levelId < 8) return defs;
-  const sim = toVehicleStates(defs);
+  const sim = toVehicleStates(defs, vehicleScale);
   const blockedIndices: number[] = [];
 
   for (let i = 0; i < sim.length; i++) {
@@ -494,16 +558,25 @@ function layoutOrganicChaosPile(
   levelId: number,
   sizes: VehicleSize[],
   colors: GameColor[],
-  rng: () => number
+  rng: () => number,
+  vehicleScale = 1
 ): VehicleDef[] {
   const diff = getDifficultyFactor(levelId);
-  // Build organic cluster angles (more diverse angles as level increases)
-  const baseAnglesDeg = [18, -32, 62, -16, 42, -68, 78, -48];
-  const angleCount = Math.min(baseAnglesDeg.length, 3 + Math.floor(diff * 6));
-  const angleOffset = (rng() - 0.5) * 14;
-  const clusterAngles = baseAnglesDeg
-    .slice(0, angleCount)
-    .map((deg) => (deg + angleOffset) * DEG);
+  // Crisp, uniform gap between vehicles (~0.16 on early levels -> ~0.075 on 56..69 vehicle mega levels)
+  // so every car has clean breathing room while forming a cohesive, sculptural full-lot cluster.
+  const density = Math.max(0, Math.min(1, (sizes.length - 24) / 34));
+  const minClearance = Math.max(0.065, (0.16 - density * 0.085) * vehicleScale);
+  const extraRandGap = (0.04 - density * 0.025) * vehicleScale;
+  const fallbackClearance = Math.max(0.05, (0.08 - density * 0.03) * vehicleScale);
+
+  // Clean orthogonal angle pairs (2 pairs on early/mid levels, up to 3 pairs on high levels)
+  // so vehicles form tidy parallel stacks and crisp 90° intersections instead of messy random tilts.
+  const angleOffset = (rng() - 0.5) * 12;
+  const pairAnglesDeg =
+    diff < 0.35
+      ? [36, -54, -20, 70]
+      : [36, -54, -20, 70, 12, -78];
+  const clusterAngles = pairAnglesDeg.map((deg) => (deg + angleOffset) * DEG);
 
   // Place buses -> vans -> cars in organic packing so ALL 56..70 vehicles fit cleanly on ONE screen!
   const sortedSizes = [...sizes].sort((a, b) => {
@@ -521,26 +594,25 @@ function layoutOrganicChaosPile(
   };
   const placed: Placed[] = [];
 
-  const fitsBounds = (x: number, z: number, length: number, width: number): boolean => {
-    const halfExtent = Math.hypot(length / 2, width / 2);
-    return (
-      Math.abs(x) + halfExtent <= 5.35 &&
-      z - halfExtent >= 1.15 &&
-      z + halfExtent <= 9.65
-    );
-  };
+  const fitsBounds = (
+    x: number,
+    z: number,
+    length: number,
+    width: number,
+    angle: number
+  ): boolean => fitsSafeViewportBounds(x, z, length, width, angle);
 
   for (let i = 0; i < sortedSizes.length; i++) {
     const size = sortedSizes[i];
-    const spec = VEHICLE_SPECS[size];
+    const spec = getScaledVehicleSpecs(size, vehicleScale);
 
     if (placed.length === 0) {
       placed.push({
         size,
         length: spec.length,
         width: spec.width,
-        x: (rng() - 0.5) * 0.5,
-        z: 5.35 + (rng() - 0.5) * 0.4,
+        x: (rng() - 0.5) * 0.4,
+        z: 4.2 + (rng() - 0.5) * 0.3,
         angle: clusterAngles[0],
       });
       continue;
@@ -551,61 +623,62 @@ function layoutOrganicChaosPile(
 
     for (let a = 0; a < attempts; a++) {
       const anchor = placed[Math.floor(rng() * placed.length)];
-      const mode = a % 3;
+      const rMode = a % 10;
       let cx: number;
       let cz: number;
       let cAngle: number;
 
-      if (mode === 0) {
-        // Tight parallel shoulder-to-shoulder at anchor's angle
+      if (rMode < 5) {
+        // Tidy parallel stack at anchor's exact angle with crisp uniform gap
         cAngle = anchor.angle;
         const side = rng() < 0.5 ? 1 : -1;
         const nx = -Math.sin(anchor.angle);
         const nz = Math.cos(anchor.angle);
         const tx = Math.cos(anchor.angle);
         const tz = Math.sin(anchor.angle);
-        const sep = anchor.width / 2 + spec.width / 2 + 0.1 + rng() * 0.08;
-        const slide = (rng() - 0.5) * (anchor.length * 0.75);
+        const sep = anchor.width / 2 + spec.width / 2 + minClearance + rng() * extraRandGap;
+        const slide = (rng() - 0.5) * (anchor.length * 0.45);
         cx = anchor.x + nx * side * sep + tx * slide;
         cz = anchor.z + nz * side * sep + tz * slide;
-      } else if (mode === 1) {
-        // Perpendicular T-bone bumper-to-side blocking
+      } else if (rMode < 8) {
+        // Crisp perpendicular 90° T-bone with uniform gap
         cAngle = anchor.angle + (rng() < 0.5 ? Math.PI / 2 : -Math.PI / 2);
         const side = rng() < 0.5 ? 1 : -1;
         const nx = -Math.sin(anchor.angle);
         const nz = Math.cos(anchor.angle);
         const tx = Math.cos(anchor.angle);
         const tz = Math.sin(anchor.angle);
-        const sep = anchor.width / 2 + spec.length / 2 + 0.11 + rng() * 0.09;
-        const slide = (rng() - 0.5) * (anchor.length * 0.55);
+        const sep = anchor.width / 2 + spec.length / 2 + minClearance + rng() * extraRandGap;
+        const slide = (rng() - 0.5) * (anchor.length * 0.45);
         cx = anchor.x + nx * side * sep + tx * slide;
         cz = anchor.z + nz * side * sep + tz * slide;
       } else {
-        // Organic angled micro-cluster neighbor
+        // Secondary angle-pair wing neighbor
         cAngle = clusterAngles[Math.floor(rng() * clusterAngles.length)];
         const dir = rng() * Math.PI * 2;
-        const rad = 0.78 + rng() * 0.65;
+        const rad = (0.95 + rng() * 0.55) * vehicleScale;
         cx = anchor.x + Math.cos(dir) * rad;
         cz = anchor.z + Math.sin(dir) * rad;
       }
 
-      if (!fitsBounds(cx, cz, spec.length, spec.width)) continue;
+      if (!fitsBounds(cx, cz, spec.length, spec.width, cAngle)) continue;
 
       const candBox = { x: cx, z: cz, angle: cAngle, length: spec.length, width: spec.width };
       let overlaps = false;
       let neighbors = 0;
       for (const other of placed) {
-        if (checkTwoVehiclesOverlap(candBox, other, 0.085)) {
+        if (checkTwoVehiclesOverlap(candBox, other, minClearance)) {
           overlaps = true;
           break;
         }
         const dist = Math.hypot(cx - other.x, cz - other.z);
-        if (dist < 1.65) neighbors++;
+        if (dist < 1.8 * vehicleScale) neighbors++;
       }
       if (overlaps) continue;
 
-      const distFromCenter = Math.hypot(cx, cz - 5.35);
-      const score = -distFromCenter * 1.4 + neighbors * 0.95 + rng() * 0.3;
+      const distFromCenter = Math.hypot(cx, cz - 4.2);
+      // Cohesive sculptural cluster (clean uniform gaps enforced by minClearance above)
+      const score = -distFromCenter * 1.15 + neighbors * 0.6 + rng() * 0.28;
       if (!bestCand || score > bestCand.score) {
         bestCand = { x: cx, z: cz, angle: cAngle, score };
       }
@@ -613,14 +686,14 @@ function layoutOrganicChaosPile(
 
     // Deterministic fallback scan across the full lot so 100% of vehicles ALWAYS fit on ONE screen!
     if (!bestCand) {
-      outerScan: for (let sz = 1.55; sz <= 9.2; sz += 0.22) {
-        for (let sx = -4.65; sx <= 4.65; sx += 0.22) {
+      outerScan: for (let sz = 1.4; sz <= 6.95; sz += 0.18) {
+        for (let sx = -3.95; sx <= 3.95; sx += 0.18) {
           for (const cAngle of [clusterAngles[i % clusterAngles.length], 0, Math.PI / 2]) {
-            if (!fitsBounds(sx, sz, spec.length, spec.width)) continue;
+            if (!fitsBounds(sx, sz, spec.length, spec.width, cAngle)) continue;
             const candBox = { x: sx, z: sz, angle: cAngle, length: spec.length, width: spec.width };
             let overlaps = false;
             for (const other of placed) {
-              if (checkTwoVehiclesOverlap(candBox, other, 0.04)) {
+              if (checkTwoVehiclesOverlap(candBox, other, fallbackClearance)) {
                 overlaps = true;
                 break;
               }
@@ -655,7 +728,7 @@ function layoutOrganicChaosPile(
     exitMode: 'straight',
   }));
 
-  return optimizeDirectionsForDifficulty(rawDefs, levelId, rng);
+  return optimizeDirectionsForDifficulty(rawDefs, levelId, rng, vehicleScale);
 }
 
 function countNeighbors(
@@ -686,22 +759,29 @@ function layoutDiagonalLabyrinth(
   sizes: VehicleSize[],
   colors: GameColor[],
   angleDeg: number,
-  rng: () => number
+  rng: () => number,
+  vehicleScale = 1
 ): VehicleDef[] {
   const rad = angleDeg * DEG;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
+  const maxBusSpec = getScaledVehicleSpecs('bus', vehicleScale);
+  const maxHalfExtent = Math.hypot(maxBusSpec.length / 2, maxBusSpec.width / 2);
 
   // Use a compact diamond-shaped subset of diagonal grid cells so corners NEVER overflow!
   const slots: { lx: number; lz: number; wx: number; wz: number; c: number; r: number }[] = [];
   for (let r = -3; r <= 3; r++) {
     for (let c = -3; c <= 3; c++) {
-      const lx = c * 1.55;
-      const lz = r * 0.92;
+      const lx = c * 1.55 * vehicleScale;
+      const lz = r * 0.92 * vehicleScale;
       const wx = lx * cos - lz * sin;
       const wz = 5.35 + lx * sin + lz * cos;
-      // Strict safe viewport check accounting for vehicle half-length!
-      if (Math.abs(wx) <= 3.65 && wz >= 2.25 && wz <= 8.35) {
+      // Strict safe viewport check accounting for scaled vehicle half-extent!
+      if (
+        Math.abs(wx) + maxHalfExtent <= 5.2 &&
+        wz - maxHalfExtent >= 1.25 &&
+        wz + maxHalfExtent <= 9.55
+      ) {
         slots.push({ lx, lz, wx, wz, c, r });
       }
     }
@@ -715,7 +795,7 @@ function layoutDiagonalLabyrinth(
 
   // If fleet has more vehicles than compact diagonal slots, fall back to interlocking fortress/spiral
   if (sizes.length > slots.length) {
-    return layoutInterlockingLabyrinth(levelId, sizes, colors, rng, 'spiral');
+    return layoutInterlockingLabyrinth(levelId, sizes, colors, rng, 'spiral', vehicleScale);
   }
 
   const vehicles: VehicleDef[] = [];
@@ -734,7 +814,7 @@ function layoutDiagonalLabyrinth(
     });
   }
 
-  return optimizeDirectionsForDifficulty(vehicles, levelId, rng);
+  return optimizeDirectionsForDifficulty(vehicles, levelId, rng, vehicleScale);
 }
 
 /**
@@ -746,37 +826,43 @@ function layoutCrossAngleTrap(
   levelId: number,
   sizes: VehicleSize[],
   colors: GameColor[],
-  rng: () => number
+  rng: () => number,
+  vehicleScale = 1
 ): VehicleDef[] {
   const perimeterSlots: { x: number; z: number; angle: number }[] = [
-    // Top horizontal wall (z = 2.25 -> strictly >= 1.1 even with bus halfExtent 1.04)
+    // Top horizontal wall
     { x: -2.4, z: 2.25, angle: RIGHT },
     { x: 0.0, z: 2.25, angle: LEFT },
     { x: 2.4, z: 2.25, angle: RIGHT },
-    // Bottom horizontal wall (z = 8.55 -> strictly <= 9.75 even with bus halfExtent 1.04)
+    // Bottom horizontal wall
     { x: -2.4, z: 8.55, angle: LEFT },
     { x: 0.0, z: 8.55, angle: RIGHT },
     { x: 2.4, z: 8.55, angle: LEFT },
-    // Left vertical wall (x = -4.15)
+    // Left vertical wall
     { x: -4.15, z: 3.85, angle: DOWN },
     { x: -4.15, z: 6.85, angle: UP },
-    // Right vertical wall (x = +4.15)
+    // Right vertical wall
     { x: 4.15, z: 3.85, angle: UP },
     { x: 4.15, z: 6.85, angle: DOWN },
   ];
 
-  // Compact 45° diamond inner core strictly inside x ∈ [-2.7, 2.7], z ∈ [3.3, 7.4]
+  // Compact 45° diamond inner core sized safely inside the orthogonal perimeter walls
   const rad = 45 * DEG;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
+  const maxCoreSpec = getScaledVehicleSpecs('van', vehicleScale);
+  const corePad = Math.hypot(maxCoreSpec.length / 2, maxCoreSpec.width / 2) + 0.35 * vehicleScale;
+  const maxCoreX = Math.max(1.2, 4.15 - corePad);
+  const minCoreZ = 2.25 + corePad;
+  const maxCoreZ = 8.55 - corePad;
   const coreSlots: { x: number; z: number; angle: number }[] = [];
   for (let r = -2; r <= 2; r++) {
     for (let c = -2; c <= 2; c++) {
-      const lx = c * 1.52;
-      const lz = r * 0.96;
+      const lx = c * 1.52 * vehicleScale;
+      const lz = r * 0.96 * vehicleScale;
       const wx = lx * cos - lz * sin;
       const wz = 5.35 + lx * sin + lz * cos;
-      if (Math.abs(wx) <= 2.45 && wz >= 3.35 && wz <= 7.35) {
+      if (Math.abs(wx) <= maxCoreX && wz >= minCoreZ && wz <= maxCoreZ) {
         const dir = (r + c) % 2 === 0 ? rad : rad + Math.PI;
         coreSlots.push({ x: wx, z: wz, angle: dir });
       }
@@ -786,7 +872,7 @@ function layoutCrossAngleTrap(
 
   const maxSlots = perimeterSlots.length + coreSlots.length;
   if (sizes.length > maxSlots) {
-    return layoutInterlockingLabyrinth(levelId, sizes, colors, rng, 'fortress');
+    return layoutInterlockingLabyrinth(levelId, sizes, colors, rng, 'fortress', vehicleScale);
   }
 
   // Put larger vehicles (buses/vans) on the wide orthogonal perimeter and compact cars/vans in the 45° core
@@ -819,7 +905,7 @@ function layoutCrossAngleTrap(
     });
   }
 
-  return optimizeDirectionsForDifficulty(vehicles, levelId, rng);
+  return optimizeDirectionsForDifficulty(vehicles, levelId, rng, vehicleScale);
 }
 
 /**
@@ -829,7 +915,8 @@ function layoutConcentricRingLabyrinth(
   levelId: number,
   sizes: VehicleSize[],
   colors: GameColor[],
-  rng: () => number
+  rng: () => number,
+  vehicleScale = 1
 ): VehicleDef[] {
   // Sort largest vehicles onto the outer ring so inner ring only receives compact cars
   const orderedSizes = [...sizes].sort((a, b) => {
@@ -837,15 +924,30 @@ function layoutConcentricRingLabyrinth(
     return rank[b] - rank[a];
   });
 
-  const center = { x: 0, z: 5.2 };
-  const rings = [
-    { radius: 3.2, maxCount: 9, direction: 1 as const },
-    { radius: 2.15, maxCount: 7, direction: -1 as const },
-    { radius: 1.25, maxCount: 3, direction: 1 as const },
-  ];
+  const maxBusSpec = getScaledVehicleSpecs('bus', vehicleScale);
+  const maxHalfExtent = Math.hypot(maxBusSpec.length / 2, maxBusSpec.width / 2);
+  const center = { x: 0, z: 5.35 };
+  const outerR = Math.min(3.2, 4.1 - maxHalfExtent);
+  const ringStep = Math.max(0.95, 0.92 * vehicleScale);
+  const midR = outerR - ringStep;
+  const innerR = midR - ringStep;
 
-  if (orderedSizes.length > 19) {
-    return layoutInterlockingLabyrinth(levelId, sizes, colors, rng, 'fortress');
+  const totalSpan = 260 * DEG;
+  const rings: { radius: number; maxCount: number; direction: 1 | -1 }[] = [];
+  const candidates = [
+    { radius: outerR, direction: 1 as const, minArcGap: 1.65 * vehicleScale },
+    { radius: midR, direction: -1 as const, minArcGap: 1.45 * vehicleScale },
+    { radius: innerR, direction: 1 as const, minArcGap: 1.25 * vehicleScale },
+  ];
+  for (const r of candidates) {
+    if (r.radius < 0.95) continue;
+    const maxCount = Math.max(2, Math.floor((totalSpan * r.radius) / r.minArcGap) + 1);
+    rings.push({ radius: r.radius, maxCount, direction: r.direction });
+  }
+
+  const totalRingCapacity = rings.reduce((sum, r) => sum + r.maxCount, 0);
+  if (orderedSizes.length > totalRingCapacity) {
+    return layoutInterlockingLabyrinth(levelId, sizes, colors, rng, 'fortress', vehicleScale);
   }
 
   const vehicles: VehicleDef[] = [];
@@ -854,7 +956,6 @@ function layoutConcentricRingLabyrinth(
   for (const ring of rings) {
     if (cursor >= orderedSizes.length) break;
     const take = Math.min(ring.maxCount, orderedSizes.length - cursor);
-    const totalSpan = 260 * DEG;
     const startPolar =
       ring.direction > 0 ? -Math.PI / 2 - 34 * DEG : -Math.PI / 2 + 34 * DEG;
 
@@ -896,6 +997,7 @@ export function getLevelById(id: number): LevelDef {
 
   const targetPassengers = getTargetPassengersForLevel(lv);
   const sizes = buildVehicleFleetForLevel(lv, targetPassengers);
+  const vehicleScale = getVehicleScaleForCount(sizes.length);
 
   // Progressive color complexity: 3 colors on Lv 1 -> up to 8-9 colors on high levels
   const numColors =
@@ -934,9 +1036,9 @@ export function getLevelById(id: number): LevelDef {
     | 'organic';
 
   if (lv <= 3) {
-    archetype = patternSlot % 2 === 0 ? 'tbone' : 'spiral';
+    archetype = lv === 1 ? 'tbone' : 'organic';
   } else if (lv <= 7) {
-    archetype = patternSlot === 2 && sizes.length <= 18 ? 'diagonal' : patternSlot % 2 === 0 ? 'tbone' : 'spiral';
+    archetype = patternSlot === 3 ? 'spiral' : 'organic';
   } else if (sizes.length <= 19 && (patternSlot === 2 || patternSlot === 5)) {
     archetype = 'rings';
   } else if (sizes.length <= 20 && (lv === 13 || patternSlot === 1)) {
@@ -950,24 +1052,31 @@ export function getLevelById(id: number): LevelDef {
 
   let rawVehicles: VehicleDef[];
   if (archetype === 'organic') {
-    rawVehicles = layoutOrganicChaosPile(lv, sizes, palette, levelRng);
+    rawVehicles = layoutOrganicChaosPile(lv, sizes, palette, levelRng, vehicleScale);
   } else if (archetype === 'rings') {
-    rawVehicles = layoutConcentricRingLabyrinth(lv, sizes, palette, levelRng);
+    rawVehicles = layoutConcentricRingLabyrinth(lv, sizes, palette, levelRng, vehicleScale);
   } else if (archetype === 'diagonal') {
-    rawVehicles = layoutDiagonalLabyrinth(lv, sizes, palette, lv % 2 === 0 ? 45 : -45, levelRng);
+    rawVehicles = layoutDiagonalLabyrinth(
+      lv,
+      sizes,
+      palette,
+      lv % 2 === 0 ? 45 : -45,
+      levelRng,
+      vehicleScale
+    );
   } else if (archetype === 'cross') {
-    rawVehicles = layoutCrossAngleTrap(lv, sizes, palette, levelRng);
+    rawVehicles = layoutCrossAngleTrap(lv, sizes, palette, levelRng, vehicleScale);
   } else {
-    rawVehicles = layoutInterlockingLabyrinth(lv, sizes, palette, levelRng, archetype);
+    rawVehicles = layoutInterlockingLabyrinth(lv, sizes, palette, levelRng, archetype, vehicleScale);
   }
 
   // If a non-organic archetype couldn't fit every vehicle, guarantee 100% single-screen fit via organic packer
   if (rawVehicles.length < sizes.length) {
-    rawVehicles = layoutOrganicChaosPile(lv, sizes, palette, levelRng);
+    rawVehicles = layoutOrganicChaosPile(lv, sizes, palette, levelRng, vehicleScale);
   }
 
   // Apply Mystery ('?') covers on Level 8+ (only on initially-blocked inner vehicles)
-  const withMystery = assignMysteryCovers(rawVehicles, lv, levelRng);
+  const withMystery = assignMysteryCovers(rawVehicles, lv, levelRng, vehicleScale);
   const finalVehicles = withMystery.map((v, idx) => ({
     ...v,
     id: `L${lv}_v${idx + 1}`,
@@ -989,6 +1098,7 @@ export function getLevelById(id: number): LevelDef {
     scenery: lv >= 9 ? 'benches' : 'shelters',
     rewardCoins: 40 + Math.min(lv * 3, 300),
     passengerSeed: lv * 7919,
+    vehicleScale,
     vehicles: waves[0],
     waves,
   };

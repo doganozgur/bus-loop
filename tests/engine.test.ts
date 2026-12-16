@@ -6,7 +6,9 @@ import {
   sampleTopFeederPositions,
 } from '../src/engine/passengerLoop';
 import { verifyLevelSolvable } from '../src/engine/solver';
+import { getScaledVehicleSpecs, getVehicleScaleForCount } from '../src/engine/types';
 import {
+  fitsSafeViewportBounds,
   getLevelById,
   LEVELS,
   MAX_LEVEL,
@@ -16,10 +18,10 @@ import {
 describe('Bus Loop Rush Core Engine', () => {
   it('blocks a vehicle when another vehicle is directly in its escape path', () => {
     const engine = new GameEngine(getLevelById(2));
-    // Level 1 starts with exact 200 passengers using genuine 16/24/40 vehicles
+    // Level 1 starts with exact 480 passengers using genuine 16/24/40 vehicles (full lot!)
     const lv1 = new GameEngine(getLevelById(1));
-    expect(lv1.passengerQueue.length).toBe(200);
-    expect(lv1.vehicles.length).toBeGreaterThanOrEqual(8);
+    expect(lv1.passengerQueue.length).toBe(480);
+    expect(lv1.vehicles.length).toBeGreaterThanOrEqual(20);
     expect(lv1.vehicles.every((v) => [16, 24, 40].includes(v.capacity))).toBe(true);
 
     // Every vehicle uses exact fixed capacities: car=16, van=24, bus=40
@@ -151,12 +153,12 @@ describe('Bus Loop Rush Core Engine', () => {
     }
   });
 
-  it('scales single-screen from 200 (Lv 1) -> 1,584 (Lv 107) -> 2,000 (Lv 200) with zero waves and zero overflow', () => {
+  it('scales single-screen from 480 (Lv 1) -> 1,584 (Lv 107) -> 2,000 (Lv 200) with zero waves and zero overflow', () => {
     const lv1 = new GameEngine(getLevelById(1));
     const lv107 = new GameEngine(getLevelById(107));
     const lv200 = new GameEngine(getLevelById(MAX_LEVEL));
 
-    expect(lv1.passengerQueue.length).toBe(200);
+    expect(lv1.passengerQueue.length).toBe(480);
     expect(lv107.passengerQueue.length).toBe(1584);
     expect(lv200.passengerQueue.length).toBe(2000);
     // Every single level spawns ALL vehicles at once (no multi-wave respawning!)
@@ -164,8 +166,8 @@ describe('Bus Loop Rush Core Engine', () => {
     expect(lv107.totalWaves).toBe(1);
     expect(lv200.totalWaves).toBe(1);
 
-    // Check strict zero-overflow viewport bounds and exact 16/24/40 capacities across sampled & edge levels
-    const checkIds = [1, 2, 5, 10, 13, 18, 20, 25, 30, 50, 67, 100, 107, 150, 190, 200];
+    // Check strict zero-overflow perspective viewport bounds and exact 16/24/40 capacities across sampled & edge levels (including Level 95!)
+    const checkIds = [1, 2, 5, 10, 13, 18, 20, 25, 30, 50, 67, 95, 100, 107, 150, 190, 200];
     let prevTarget = 0;
     for (const id of checkIds) {
       const def = getLevelById(id);
@@ -178,15 +180,14 @@ describe('Bus Loop Rush Core Engine', () => {
       expect(totalCap, `Level ${id} visible vehicle capacity mismatch`).toBe(eng.passengerQueue.length);
       expect(totalCap, `Level ${id} must strictly increase over previous`).toBeGreaterThan(prevTarget);
       prevTarget = totalCap;
+      const scale = def.vehicleScale ?? 1;
       for (const v of def.vehicles) {
-        const cap = v.size === 'bus' ? 40 : v.size === 'van' ? 24 : 16;
-        const len = v.size === 'bus' ? 1.5 : v.size === 'van' ? 1.12 : 0.82;
-        const wid = v.size === 'bus' ? 0.52 : v.size === 'van' ? 0.49 : 0.46;
-        expect([16, 24, 40]).toContain(cap);
-        const halfExtent = Math.hypot(len / 2, wid / 2);
-        expect(Math.abs(v.x) + halfExtent, `Level ${id} vehicle ${v.id} X overflow`).toBeLessThanOrEqual(5.45);
-        expect(v.z - halfExtent, `Level ${id} vehicle ${v.id} top Z overflow`).toBeGreaterThanOrEqual(1.1);
-        expect(v.z + halfExtent, `Level ${id} vehicle ${v.id} bottom Z overflow`).toBeLessThanOrEqual(9.75);
+        const spec = getScaledVehicleSpecs(v.size, scale);
+        expect([16, 24, 40]).toContain(spec.capacity);
+        expect(
+          fitsSafeViewportBounds(v.x, v.z, spec.length, spec.width, v.angle, -0.02),
+          `Level ${id} vehicle ${v.id} (${v.x}, ${v.z}) overflows perspective viewport corners`
+        ).toBe(true);
       }
     }
   });
@@ -241,18 +242,16 @@ describe('Bus Loop Rush Core Engine', () => {
       expect(mysteryCount, `Level ${lv.id} wave 1 missing Mystery (?) vehicles`).toBeGreaterThanOrEqual(2);
 
       // Zero initial OBB overlap between any pair of vehicles in the wave
-      const specs = {
-        car: { length: 0.82, width: 0.46 },
-        van: { length: 1.12, width: 0.49 },
-        bus: { length: 1.5, width: 0.52 },
-      };
+      const lvScale = lv.vehicleScale ?? 1;
       for (let i = 0; i < lv.vehicles.length; i++) {
         for (let j = i + 1; j < lv.vehicles.length; j++) {
           const a = lv.vehicles[i];
           const b = lv.vehicles[j];
+          const specA = getScaledVehicleSpecs(a.size, lvScale);
+          const specB = getScaledVehicleSpecs(b.size, lvScale);
           const overlaps = checkTwoVehiclesOverlap(
-            { ...a, ...specs[a.size] },
-            { ...b, ...specs[b.size] },
+            { ...a, length: specA.length, width: specA.width },
+            { ...b, length: specB.length, width: specB.width },
             0.04
           );
           expect(overlaps, `Level ${lv.id} overlap between ${a.id} and ${b.id}`).toBe(false);
@@ -284,6 +283,37 @@ describe('Bus Loop Rush Core Engine', () => {
     // Verify Level 1 stays friendly and acyclic
     const c1 = measureLabyrinthComplexity(lv1.vehicles);
     expect(c1.acyclic).toBe(true);
+  });
+
+  it('scales vehicle dimensions larger on lower-count levels (e.g. Level 4) with zero overlap', () => {
+    const lv1 = getLevelById(1);
+    const lv4 = getLevelById(4);
+    const lv20 = getLevelById(20);
+    const lv107 = getLevelById(107);
+
+    expect(lv1.vehicles.length).toBeGreaterThanOrEqual(20);
+    expect(lv4.vehicles.length).toBeGreaterThanOrEqual(22);
+    expect(lv1.vehicleScale).toBeGreaterThanOrEqual(1.1);
+    expect(lv4.vehicleScale).toBeGreaterThanOrEqual(1.1);
+    expect(lv4.vehicleScale!).toBeGreaterThan(lv20.vehicleScale!);
+    expect(lv20.vehicleScale!).toBeGreaterThan(lv107.vehicleScale!);
+    expect(lv107.vehicleScale!).toBeLessThan(1);
+    expect(getVehicleScaleForCount(24)).toBeGreaterThan(getVehicleScaleForCount(45));
+
+    // Verify zero OBB overlaps on scaled early/mid levels (1..20)
+    for (let id = 1; id <= 20; id++) {
+      const def = getLevelById(id);
+      const eng = new GameEngine(def);
+      for (let i = 0; i < eng.vehicles.length; i++) {
+        for (let j = i + 1; j < eng.vehicles.length; j++) {
+          const overlaps = checkTwoVehiclesOverlap(eng.vehicles[i], eng.vehicles[j], 0.02);
+          expect(
+            overlaps,
+            `Level ${id} scaled overlap between ${eng.vehicles[i].id} and ${eng.vehicles[j].id}`
+          ).toBe(false);
+        }
+      }
+    }
   });
 
   it('verifies all 20 levels are 100% solvable without boosters', () => {
