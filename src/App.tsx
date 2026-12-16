@@ -121,8 +121,8 @@ export const App: React.FC = () => {
     const scene = sceneRef.current;
     if (!engine || !scene || boardingBusyRef.current) return;
 
-    const preferredOrder = scene.getBeltSlotOrderNearLeftExit();
-    const ev = engine.stepBoarding(preferredOrder);
+    const eligibleByDock = scene.getEligibleBeltSlotsByDock();
+    const ev = engine.stepBoarding(undefined, eligibleByDock);
     if (!ev) {
       boardingStreakRef.current = 0;
       syncUiFromEngine();
@@ -270,6 +270,9 @@ export const App: React.FC = () => {
         pumpBoarding();
       },
       onBeltGapRefilled: () => {
+        pumpBoarding();
+      },
+      onBoardingOpportunity: () => {
         pumpBoarding();
       },
     });

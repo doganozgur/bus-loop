@@ -307,15 +307,17 @@ export class GameEngine {
   }
 
   /**
-   * Attempts to board ONE front passenger into a matching docked vehicle.
-   * Returns a BoardingEvent if a passenger boarded, or null if no match.
-   */
-  /**
    * Attempts to board ONE matching passenger currently on the revolving ∞ belt into
-   * ANY docked vehicle of the same color (so Pink, Blue, Red, etc. ALL board immediately!).
+   * a docked vehicle of the same color.
+   * When `eligibleSlotsByDock` is provided (live 3D gameplay), ONLY passengers who have
+   * physically approached that vehicle's front boarding zone can board, in sequential line order
+   * (passengers on the far side of the loop must revolve around first).
    * Leaves an empty gap (`null`) in `beltSlots[slotIdx]` until it revolves under the active top feeder.
    */
-  public stepBoarding(preferredSlotOrder?: number[]): BoardingEvent | null {
+  public stepBoarding(
+    preferredSlotOrder?: number[],
+    eligibleSlotsByDock?: Record<number, number[]>
+  ): BoardingEvent | null {
     if (this.passengerQueue.length === 0) {
       this.evaluateWinOrStuck();
       return null;
@@ -326,6 +328,42 @@ export class GameEngine {
       .sort((a, b) => b.boardedCount - a.boardedCount);
 
     if (dockedVehicles.length === 0) {
+      this.evaluateWinOrStuck();
+      return null;
+    }
+
+    if (eligibleSlotsByDock) {
+      for (const target of dockedVehicles) {
+        const dockSlotIdx = target.dockSlotIndex;
+        if (dockSlotIdx === null) continue;
+        const candidates = eligibleSlotsByDock[dockSlotIdx];
+        if (!candidates || candidates.length === 0) continue;
+
+        for (const slotIdx of candidates) {
+          const color = this.beltSlots[slotIdx];
+          if (color !== target.color) continue;
+
+          // Remove from this exact belt slot -> leaves a real visible empty gap!
+          this.beltSlots[slotIdx] = null;
+          this.syncFlatQueue();
+          target.boardedCount += 1;
+
+          const full = target.boardedCount >= target.capacity;
+          if (full) {
+            target.status = 'departing';
+          }
+
+          return {
+            passengerColor: color,
+            vehicleId: target.id,
+            dockSlotIndex: dockSlotIdx,
+            vehicleFull: full,
+            sourceLane: this.getActiveLaneIndex() ?? 0,
+            beltSlotIndex: slotIdx,
+          };
+        }
+      }
+
       this.evaluateWinOrStuck();
       return null;
     }

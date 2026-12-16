@@ -112,6 +112,7 @@ export interface SceneCallbacks {
   onVehicleArrived: (vehicleId: string) => void;
   onVehicleDeparted: (vehicleId: string) => void;
   onBeltGapRefilled?: () => void;
+  onBoardingOpportunity?: () => void;
 }
 
 const DOCK_Z = -0.35;
@@ -744,18 +745,43 @@ export class GameScene {
   }
 
   /**
-   * Returns belt slot indices sorted by proximity to the left-bottom boarding zone (-3.1, -2.1)
-   * so passengers always board starting from the left side of the ∞ loop!
+   * For each dock slot (0..7), returns ONLY the belt slots that have physically
+   * approached the front/bottom side of the ∞ loop near that parked vehicle,
+   * sorted in sequential line order (head of the approaching line first).
+   * Passengers on the upper arc or far opposite side are excluded until they revolve near.
    */
-  public getBeltSlotOrderNearLeftExit(): number[] {
-    return this.beltVisuals
+  public getEligibleBeltSlotsByDock(): Record<number, number[]> {
+    const result: Record<number, number[]> = {};
+    const snapshot = this.beltVisuals
+      .filter((b) => b.color !== null && !b.entryAnim)
       .map((b) => {
         const { pos } = sampleInfinityLoopAt(b.baseDistance + this.loopScrollDist);
-        const dist = Math.hypot(pos.x - -3.1, pos.z - -2.1);
-        return { idx: b.slotIndex, dist };
-      })
-      .sort((a, b) => a.dist - b.dist)
-      .map((item) => item.idx);
+        return { idx: b.slotIndex, x: pos.x, z: pos.z };
+      });
+
+    for (let slotIdx = 0; slotIdx < 8; slotIdx++) {
+      const dockPos = getDockSlotPosition(slotIdx);
+      const isLeftSide = dockPos.x < 0;
+
+      const eligible = snapshot.filter((p) => {
+        // Must be on the front/bottom arc facing the docked cars (never from the top half)
+        if (p.z < -2.95) return false;
+        // Must be on the approaching lobe matching this dock slot's side
+        if (isLeftSide ? p.x > 0.35 : p.x < -0.35) return false;
+        // Must be physically close to this parked vehicle
+        if (Math.abs(p.x - dockPos.x) > 2.75) return false;
+        const dist = Math.hypot(p.x - dockPos.x, p.z - dockPos.z);
+        return dist <= 3.25;
+      });
+
+      // Strict sequential order ("sıra sıra") along the direction of travel:
+      // Left lobe bottom travels right-to-left (smallest X is front of line).
+      // Right lobe bottom travels left-to-right (largest X is front of line).
+      eligible.sort((a, b) => (isLeftSide ? a.x - b.x : b.x - a.x));
+      result[slotIdx] = eligible.map((p) => p.idx);
+    }
+
+    return result;
   }
 
   /**
@@ -1018,7 +1044,7 @@ export class GameScene {
       start: new THREE.Vector3(startPos.x, 0.1, startPos.z + 0.16),
       end: new THREE.Vector3(dockPos.x, 0.52, dockPos.z),
       elapsed: 0,
-      duration: 0.085,
+      duration: 0.11,
       onDone: () => {
         this.fxGroup.remove(pMesh);
         this.spawnSparks(dockPos.x, 0.85, dockPos.z, COLOR_PALETTE[color].hex, 5);
@@ -1238,7 +1264,7 @@ export class GameScene {
 
     // 2. Revolving ∞ belt slots move continuously; empty gaps refill when passing under the active top feeder road!
     if (this.beltVisuals.length > 0) {
-      this.loopScrollDist += dt * 1.85;
+      this.loopScrollDist += dt * 2.35;
       const feederEntries: readonly Vec2[] = [
         { x: -3.1, z: -5.0 }, // Left road junction
         { x: 0, z: -4.15 },   // Center road junction
@@ -1302,6 +1328,26 @@ export class GameScene {
       if (anyRefilled && this.engineRef) {
         this.syncPassengers(this.engineRef, false);
         this.callbacks.onBeltGapRefilled?.();
+      }
+
+      // Trigger sequential boarding the moment a matching passenger revolves into a docked car's approaching zone
+      if (this.engineRef && this.callbacks.onBoardingOpportunity) {
+        const hasDocked = this.engineRef.vehicles.some(
+          (v) => v.status === 'docked' && v.boardedCount < v.capacity
+        );
+        if (hasDocked) {
+          const eligibleByDock = this.getEligibleBeltSlotsByDock();
+          const hasMatchInZone = this.engineRef.vehicles.some((v) => {
+            if (v.status !== 'docked' || v.boardedCount >= v.capacity || v.dockSlotIndex === null) {
+              return false;
+            }
+            const slots = eligibleByDock[v.dockSlotIndex];
+            return Boolean(slots && slots.some((idx) => this.engineRef!.beltSlots[idx] === v.color));
+          });
+          if (hasMatchInZone) {
+            this.callbacks.onBoardingOpportunity();
+          }
+        }
       }
     }
   }

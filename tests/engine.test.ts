@@ -155,6 +155,35 @@ describe('Bus Loop Rush Core Engine', () => {
     }
   });
 
+  it('boards only passengers inside the parked vehicle approaching zone in strict sequential order', () => {
+    const engine = new GameEngine(getLevelById(1));
+    // Park the first vehicle in dock slot 1
+    const v = engine.vehicles[0];
+    v.status = 'docked';
+    v.dockSlotIndex = 1;
+    engine.dockSlots[1].vehicleId = v.id;
+
+    // Place matching color at far slot (index 25) and two approaching slots (index 3 then index 4)
+    engine.beltSlots = engine.beltSlots.map(() => null);
+    engine.beltSlots[25] = v.color;
+    engine.beltSlots[3] = v.color;
+    engine.beltSlots[4] = v.color;
+
+    // Only slots [3, 4] are in slot 1's approaching zone (25 is far away)
+    const eligible = { 1: [3, 4] };
+    const ev1 = engine.stepBoarding(undefined, eligible);
+    expect(ev1?.beltSlotIndex).toBe(3);
+
+    const ev2 = engine.stepBoarding(undefined, eligible);
+    expect(ev2?.beltSlotIndex).toBe(4);
+
+    // Slot 25 is still far away -> must NOT board yet, and must NOT falsely trigger stuck!
+    const ev3 = engine.stepBoarding(undefined, eligible);
+    expect(ev3).toBeNull();
+    expect(engine.beltSlots[25]).toBe(v.color);
+    expect(engine.phase).toBe('playing');
+  });
+
   it('verifies all 20 levels are 100% solvable without boosters', () => {
     for (let id = 1; id <= 20; id++) {
       const report = verifyLevelSolvable(getLevelById(id));
