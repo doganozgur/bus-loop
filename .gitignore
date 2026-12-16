@@ -3,6 +3,7 @@ node_modules/
 
 # Production build
 dist/
+*.tsbuildinfo
 
 # Environment variables (never commit real API/AdMob/RevenueCat keys)
 .env
