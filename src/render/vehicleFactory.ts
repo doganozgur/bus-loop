@@ -128,6 +128,65 @@ function createRoofTexture(
  * Creates a rounded, glossy, toy-like 3D cartoon vehicle (car, van, or coach bus)
  * oriented so its front faces +X (matching angle = 0 in the engine).
  */
+function createMysteryRoofTexture(): THREE.CanvasTexture {
+  const key = '__mystery_tarp_base__';
+  const cached = arrowTextureCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  // Matte dark charcoal tarp matching Bus Fever Party mystery covers
+  const grad = ctx.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, '#474e59');
+  grad.addColorStop(0.5, '#3b414b');
+  grad.addColorStop(1, '#2c313a');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 128);
+
+  // Subtle fabric highlight ribbon
+  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx.beginPath();
+  ctx.roundRect(16, 12, 224, 20, 10);
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  arrowTextureCache.set(key, tex);
+  return tex;
+}
+
+function createMysteryMarkTexture(): THREE.CanvasTexture {
+  const key = '__mystery_qmark__';
+  const cached = arrowTextureCache.get(key);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 94px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('?', 64, 68);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  arrowTextureCache.set(key, tex);
+  return tex;
+}
+
 export function createVehicleMesh(
   id: string,
   color: GameColor,
@@ -135,7 +194,8 @@ export function createVehicleMesh(
   length: number,
   width: number,
   _capacity: number,
-  colorblindMode: boolean
+  colorblindMode: boolean,
+  mysteryHidden = false
 ): THREE.Group {
   const root = new THREE.Group();
   root.userData = { vehicleId: id };
@@ -237,6 +297,7 @@ export function createVehicleMesh(
   );
   frontWind.position.set(cabinOffsetX + cabinLength / 2 - 0.01, windY, 0);
   frontWind.rotation.z = size === 'car' ? 0.18 : 0.08;
+  frontWind.userData = { vehicleId: id, isGlass: true };
   bodyGroup.add(frontWind);
 
   const rearWind = new THREE.Mesh(
@@ -244,6 +305,7 @@ export function createVehicleMesh(
     glassMat
   );
   rearWind.position.set(cabinOffsetX - cabinLength / 2 + 0.01, windY, 0);
+  rearWind.userData = { vehicleId: id, isGlass: true };
   bodyGroup.add(rearWind);
 
   // Side windows strip
@@ -252,6 +314,7 @@ export function createVehicleMesh(
     glassMat
   );
   sideWin.position.set(cabinOffsetX, windY, 0);
+  sideWin.userData = { vehicleId: id, isGlass: true };
   bodyGroup.add(sideWin);
 
   // Roof directional arrow plate
@@ -270,22 +333,44 @@ export function createVehicleMesh(
   roofMesh.userData = { vehicleId: id, isRoof: true };
   bodyGroup.add(roofMesh);
 
+  // Mystery ('?') badge aligned lengthwise along the vehicle's arrow axis (rotates WITH the vehicle!)
+  const mysteryHolder = new THREE.Group();
+  mysteryHolder.position.set(cabinOffsetX, bodyHeight * 0.56 + cabinHeight + 0.118, 0);
+  // Rotate -90° around Y so the top of '?' points toward +X (front/arrow tip) and dot toward -X (rear)
+  mysteryHolder.rotation.y = -Math.PI / 2;
+  mysteryHolder.visible = mysteryHidden;
+  mysteryHolder.userData = { vehicleId: id, isMysteryHolder: true };
+  const mysteryPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.36, 0.36),
+    new THREE.MeshBasicMaterial({
+      map: createMysteryMarkTexture(),
+      transparent: true,
+      depthWrite: false,
+    })
+  );
+  mysteryPlane.rotation.x = -Math.PI / 2;
+  mysteryPlane.userData = { vehicleId: id };
+  mysteryHolder.add(mysteryPlane);
+  bodyGroup.add(mysteryHolder);
+
   // Glowing Headlights (+X) & Taillights (-X)
   for (const side of [-1, 1]) {
     const hl = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), headlightMat);
     hl.scale.set(0.6, 0.85, 1.15);
     hl.position.set(length / 2 - 0.01, 0.25, side * (width * 0.31));
+    hl.userData = { vehicleId: id, isLight: true };
     bodyGroup.add(hl);
 
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.08, 0.12), taillightMat);
     tl.position.set(-length / 2 - 0.01, 0.24, side * (width * 0.32));
+    tl.userData = { vehicleId: id, isLight: true };
     bodyGroup.add(tl);
   }
 
   // Wheels + shiny hubcaps
-  const wheelGeom = new THREE.CylinderGeometry(0.13, 0.13, 0.11, 14);
+  const wheelGeom = new THREE.CylinderGeometry(0.105, 0.105, 0.09, 14);
   wheelGeom.rotateX(Math.PI / 2);
-  const hubGeom = new THREE.CylinderGeometry(0.065, 0.065, 0.125, 10);
+  const hubGeom = new THREE.CylinderGeometry(0.052, 0.052, 0.102, 10);
   hubGeom.rotateX(Math.PI / 2);
 
   const wheelOffsetsX =
@@ -306,6 +391,10 @@ export function createVehicleMesh(
     }
   }
 
+  if (mysteryHidden) {
+    updateVehicleAppearance(root, color, colorblindMode, true);
+  }
+
   return root;
 }
 
@@ -321,28 +410,40 @@ export function updateVehicleSeatPips(
 }
 
 /**
- * Updates a vehicle mesh's color (used by the Jumble/Shuffle booster or colorblind toggle).
+ * Updates a vehicle mesh's color or toggles its dark Mystery ('?') tarp cover.
  */
 export function updateVehicleAppearance(
   group: THREE.Group,
   color: GameColor,
-  colorblindMode: boolean
+  colorblindMode: boolean,
+  mysteryHidden = false
 ): void {
   const palette = COLOR_PALETTE[color];
-  const bodyColor = new THREE.Color(palette.hex);
-  const accentColor = new THREE.Color(palette.accentHex);
-  const roofTex = createRoofTexture(color, colorblindMode);
+  const bodyColor = mysteryHidden ? new THREE.Color('#3b414b') : new THREE.Color(palette.hex);
+  const accentColor = mysteryHidden ? new THREE.Color('#272b33') : new THREE.Color(palette.accentHex);
+  const roofTex = mysteryHidden
+    ? createMysteryRoofTexture()
+    : createRoofTexture(color, colorblindMode);
 
   group.traverse((obj) => {
+    if (obj.userData?.isMysteryHolder) {
+      obj.visible = mysteryHidden;
+      return;
+    }
     if (!(obj instanceof THREE.Mesh)) return;
     if (obj.userData?.isRoof) {
       const mat = obj.material as THREE.MeshStandardMaterial;
       mat.map = roofTex;
+      mat.roughness = mysteryHidden ? 0.78 : 0.25;
       mat.needsUpdate = true;
     } else if (obj.userData?.isPaintable && obj.material instanceof THREE.MeshStandardMaterial) {
       obj.material.color.copy(bodyColor);
+      obj.material.roughness = mysteryHidden ? 0.78 : 0.24;
     } else if (obj.userData?.isAccent && obj.material instanceof THREE.MeshStandardMaterial) {
       obj.material.color.copy(accentColor);
+      obj.material.roughness = mysteryHidden ? 0.82 : 0.36;
+    } else if (obj.userData?.isGlass || obj.userData?.isLight) {
+      obj.visible = !mysteryHidden;
     }
   });
 }

@@ -83,6 +83,18 @@ interface HoppingPassenger {
   onDone: () => void;
 }
 
+interface DockCapacityBadge {
+  vehicleId: string;
+  dockSlotIndex: number;
+  color: GameColor;
+  sprite: THREE.Sprite;
+  remaining: number;
+  baseY: number;
+  animKind: 'popIn' | 'tick' | 'popOut' | 'idle';
+  elapsed: number;
+  duration: number;
+}
+
 interface ManagedPassenger {
   mesh: THREE.Group;
   color: GameColor;
@@ -165,6 +177,8 @@ export class GameScene {
   private activeSpins: SpinHop[] = [];
   private activeIntroPops: IntroPop[] = [];
   private activeHops: HoppingPassenger[] = [];
+  private dockBadges = new Map<string, DockCapacityBadge>();
+  private capacityTextureCache = new Map<string, THREE.CanvasTexture>();
   private particles: Particle[] = [];
 
   private vipHighlightActive = false;
@@ -306,7 +320,7 @@ export class GameScene {
     for (const v of engine.vehicles) {
       const mesh = this.vehicleMeshes.get(v.id);
       if (mesh) {
-        updateVehicleAppearance(mesh, v.color, enabled);
+        updateVehicleAppearance(mesh, v.color, enabled, Boolean(v.mysteryHidden));
       }
     }
   }
@@ -333,6 +347,7 @@ export class GameScene {
     this.activeSpins = [];
     this.activeIntroPops = [];
     this.activeHops = [];
+    this.dockBadges.clear();
     this.particles = [];
     this.vipHighlightActive = false;
 
@@ -662,7 +677,8 @@ export class GameScene {
         v.length,
         v.width,
         v.capacity,
-        this.colorblindMode
+        this.colorblindMode,
+        Boolean(v.mysteryHidden)
       );
       mesh.position.set(v.x, 0.08, v.z);
       mesh.rotation.y = -v.angle;
@@ -694,7 +710,8 @@ export class GameScene {
         v.length,
         v.width,
         v.capacity,
-        this.colorblindMode
+        this.colorblindMode,
+        Boolean(v.mysteryHidden)
       );
       mesh.position.set(v.x, 0.08, v.z);
       mesh.rotation.y = -v.angle;
@@ -716,8 +733,8 @@ export class GameScene {
     for (const v of engine.vehicles) {
       const mesh = this.vehicleMeshes.get(v.id);
       if (mesh) {
-        updateVehicleAppearance(mesh, v.color, this.colorblindMode);
-        if (withSpin && v.status === 'parked') {
+        updateVehicleAppearance(mesh, v.color, this.colorblindMode, Boolean(v.mysteryHidden));
+        if (withSpin && v.status === 'parked' && !v.mysteryHidden) {
           this.activeSpins.push({
             vehicleId: v.id,
             baseRotationY: mesh.rotation.y,
@@ -727,6 +744,20 @@ export class GameScene {
           this.spawnSparks(v.x, 0.7, v.z, COLOR_PALETTE[v.color].hex, 6);
         }
       }
+    }
+  }
+
+  /**
+   * Pops the dark '?' tarp off newly unblocked Mystery vehicles with a bouncy squash & colored spark burst!
+   */
+  public animateMysteryReveals(engine: GameEngine, vehicleIds: string[]): void {
+    for (const id of vehicleIds) {
+      const v = engine.getVehicle(id);
+      const mesh = this.vehicleMeshes.get(id);
+      if (!v || !mesh) continue;
+      updateVehicleAppearance(mesh, v.color, this.colorblindMode, false);
+      this.triggerSquash(id, 0.28, 0.22);
+      this.spawnSparks(v.x, 0.75, v.z, COLOR_PALETTE[v.color].hex, 10);
     }
   }
 
@@ -988,6 +1019,15 @@ export class GameScene {
           updateVehicleSeatPips(m, 0, true);
         }
         this.triggerSquash(vehicleId, 0.24, 0.14);
+        const arrivedVeh = this.engineRef?.getVehicle(vehicleId);
+        if (arrivedVeh) {
+          this.showDockCapacityBadge(
+            vehicleId,
+            dockSlotIndex,
+            arrivedVeh.color,
+            Math.max(0, arrivedVeh.capacity - arrivedVeh.boardedCount)
+          );
+        }
         if (isVip) {
           this.spawnConfetti(dockPos.x, 1.0, dockPos.z, 24);
         }
@@ -1074,6 +1114,7 @@ export class GameScene {
     if (!mesh) return;
     updateVehicleSeatPips(mesh, boardedCount, true);
     this.triggerSquash(vehicleId, 0.18, 0.13);
+    this.tickDockCapacityBadge(vehicleId);
   }
 
   public animateVehicleDeparture(vehicleId: string, dockSlotIndex: number): void {
@@ -1082,6 +1123,7 @@ export class GameScene {
     if (mesh) {
       updateVehicleSeatPips(mesh, 0, false);
     }
+    this.hideDockCapacityBadge(vehicleId);
     this.spawnConfetti(dockPos.x, 1.0, dockPos.z, 28);
     this.triggerSquash(vehicleId, 0.22, 0.18);
 
@@ -1103,6 +1145,163 @@ export class GameScene {
         this.callbacks.onVehicleDeparted(vehicleId);
       },
     });
+  }
+
+  private getCapacityBadgeTexture(remaining: number, color: GameColor): THREE.CanvasTexture {
+    const key = `${color}_${remaining}`;
+    const cached = this.capacityTextureCache.get(key);
+    if (cached) return cached;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 84;
+    const ctx = canvas.getContext('2d')!;
+
+    const isDone = remaining <= 0;
+    const borderHex = isDone ? '#22c55e' : COLOR_PALETTE[color].hex;
+
+    // Pill shadow
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.42)';
+    ctx.beginPath();
+    ctx.roundRect(10, 12, 140, 66, 33);
+    ctx.fill();
+
+    // Crisp dark pill background
+    ctx.fillStyle = isDone ? '#14532d' : '#0f172a';
+    ctx.beginPath();
+    ctx.roundRect(10, 8, 140, 66, 33);
+    ctx.fill();
+
+    // Glossy top highlight strip
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.beginPath();
+    ctx.roundRect(22, 12, 116, 20, 10);
+    ctx.fill();
+
+    // Vibrant color-matched border
+    ctx.strokeStyle = borderHex;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.roundRect(10, 8, 140, 66, 33);
+    ctx.stroke();
+
+    // Bold crisp remaining seat count
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 44px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(isDone ? '✓' : String(remaining), 80, 44);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.capacityTextureCache.set(key, tex);
+    return tex;
+  }
+
+  private showDockCapacityBadge(
+    vehicleId: string,
+    dockSlotIndex: number,
+    color: GameColor,
+    remaining: number
+  ): void {
+    const existing = this.dockBadges.get(vehicleId);
+    if (existing) {
+      this.fxGroup.remove(existing.sprite);
+      this.dockBadges.delete(vehicleId);
+    }
+
+    const dockPos = getDockSlotPosition(dockSlotIndex);
+    const mat = new THREE.SpriteMaterial({
+      map: this.getCapacityBadgeTexture(remaining, color),
+      transparent: true,
+      depthTest: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    const baseY = 0.34;
+    sprite.position.set(dockPos.x, baseY, DOCK_Z + 0.88);
+    sprite.scale.set(0.01, 0.01, 1);
+    sprite.renderOrder = 20;
+    this.fxGroup.add(sprite);
+
+    this.dockBadges.set(vehicleId, {
+      vehicleId,
+      dockSlotIndex,
+      color,
+      sprite,
+      remaining,
+      baseY,
+      animKind: 'popIn',
+      elapsed: 0,
+      duration: 0.24,
+    });
+  }
+
+  private tickDockCapacityBadge(vehicleId: string): void {
+    const badge = this.dockBadges.get(vehicleId);
+    if (!badge || badge.animKind === 'popOut') return;
+
+    badge.remaining = Math.max(0, badge.remaining - 1);
+    const mat = badge.sprite.material as THREE.SpriteMaterial;
+    mat.map = this.getCapacityBadgeTexture(badge.remaining, badge.color);
+    mat.needsUpdate = true;
+
+    badge.animKind = 'tick';
+    badge.elapsed = 0;
+    badge.duration = 0.16;
+  }
+
+  private hideDockCapacityBadge(vehicleId: string): void {
+    const badge = this.dockBadges.get(vehicleId);
+    if (!badge) return;
+    badge.remaining = 0;
+    const mat = badge.sprite.material as THREE.SpriteMaterial;
+    mat.map = this.getCapacityBadgeTexture(0, badge.color);
+    mat.needsUpdate = true;
+    badge.animKind = 'popOut';
+    badge.elapsed = 0;
+    badge.duration = 0.24;
+  }
+
+  private updateDockBadges(dt: number): void {
+    const baseW = 1.08;
+    const baseH = 0.56;
+
+    for (const [id, b] of this.dockBadges.entries()) {
+      if (b.animKind === 'idle') continue;
+      b.elapsed += dt;
+      const t = Math.min(b.elapsed / b.duration, 1);
+
+      if (b.animKind === 'popIn') {
+        const s =
+          t === 1
+            ? 1
+            : 1 + Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * ((2 * Math.PI) / 3)) * 0.28;
+        const clamped = Math.max(0.01, t < 0.15 ? (t / 0.15) * 0.85 : s);
+        b.sprite.scale.set(baseW * clamped, baseH * clamped, 1);
+        b.sprite.position.y = b.baseY;
+        if (t >= 1) {
+          b.sprite.scale.set(baseW, baseH, 1);
+          b.animKind = 'idle';
+        }
+      } else if (b.animKind === 'tick') {
+        const pulse = 1 + Math.sin(t * Math.PI) * 0.34;
+        b.sprite.scale.set(baseW * pulse, baseH * pulse, 1);
+        b.sprite.position.y = b.baseY + Math.sin(t * Math.PI) * 0.14;
+        if (t >= 1) {
+          b.sprite.scale.set(baseW, baseH, 1);
+          b.sprite.position.y = b.baseY;
+          b.animKind = 'idle';
+        }
+      } else if (b.animKind === 'popOut') {
+        const s = Math.max(0.01, 1 - t * t);
+        b.sprite.scale.set(baseW * s, baseH * s, 1);
+        b.sprite.position.y = b.baseY + t * 0.18;
+        if (t >= 1) {
+          this.fxGroup.remove(b.sprite);
+          this.dockBadges.delete(id);
+        }
+      }
+    }
   }
 
   private triggerSquash(vehicleId: string, duration = 0.2, intensity = 0.14): void {
@@ -1196,6 +1395,7 @@ export class GameScene {
     this.updateSpins(dt);
     this.updatePassengers(dt);
     this.updateHops(dt);
+    this.updateDockBadges(dt);
     this.updateParticles(dt);
 
     this.renderer.render(this.scene, this.camera);

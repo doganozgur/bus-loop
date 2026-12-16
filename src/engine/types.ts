@@ -40,9 +40,9 @@ export interface VehicleDimensions {
 }
 
 export const VEHICLE_SPECS: Record<VehicleSize, VehicleDimensions> = {
-  car: { length: 1.04, width: 0.6, capacity: 16 },
-  van: { length: 1.44, width: 0.64, capacity: 24 },
-  bus: { length: 1.96, width: 0.68, capacity: 40 },
+  car: { length: 0.82, width: 0.46, capacity: 16 },
+  van: { length: 1.12, width: 0.49, capacity: 24 },
+  bus: { length: 1.5, width: 0.52, capacity: 40 },
 };
 
 export interface ColorPaletteEntry {
@@ -82,6 +82,8 @@ export interface VehicleDef {
   angle: number;
   exitMode?: ExitMode;
   arc?: ArcConfig;
+  /** If true, vehicle starts covered under a dark '?' tarp until unobstructed */
+  mystery?: boolean;
 }
 
 export interface VehicleState extends VehicleDef {
@@ -91,6 +93,8 @@ export interface VehicleState extends VehicleDef {
   status: VehicleStatus;
   boardedCount: number;
   dockSlotIndex: number | null;
+  /** True while still covered under a dark '?' tarp (reveals once unobstructed) */
+  mysteryHidden?: boolean;
 }
 
 export interface DockSlot {

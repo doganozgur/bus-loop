@@ -24,6 +24,8 @@ export interface TapVehicleResult {
   dockSlotIndex?: number;
   escapeCheck?: EscapeCheckResult;
   usedVip?: boolean;
+  /** IDs of Mystery ('?') vehicles that just became unobstructed and revealed */
+  revealedMysteryIds?: string[];
 }
 
 export interface BoosterResult {
@@ -80,10 +82,13 @@ export class GameEngine {
           status: 'parked',
           boardedCount: 0,
           dockSlotIndex: null,
+          mysteryHidden: Boolean(v.mystery),
         };
       })
     );
     this.vehicles = [...this.allWaves[0]];
+    // Ensure any mystery vehicle that happens to be unobstructed on spawn is revealed immediately
+    this.revealUnblockedMysteryVehicles();
 
     // 8-slot dock layout matching Bus Fever Party:
     // Slot 0: VIP (gold), Slots 1..4: 4 standard active, Slots 5..7: 3 expandable locked (+)
@@ -126,7 +131,24 @@ export class GameEngine {
 
     this.waveIndex += 1;
     this.vehicles.push(...this.allWaves[this.waveIndex]);
+    this.revealUnblockedMysteryVehicles();
     return true;
+  }
+
+  /**
+   * Reveals any parked Mystery ('?') vehicle whose escape path is now completely unobstructed.
+   * Returns the IDs of vehicles revealed on this check.
+   */
+  public revealUnblockedMysteryVehicles(): string[] {
+    const revealed: string[] = [];
+    for (const v of this.vehicles) {
+      if (v.status !== 'parked' || !v.mysteryHidden) continue;
+      if (checkVehicleEscape(v, this.vehicles).canEscape) {
+        v.mysteryHidden = false;
+        revealed.push(v.id);
+      }
+    }
+    return revealed;
   }
 
   private syncFlatQueue(): void {
@@ -254,13 +276,18 @@ export class GameEngine {
       this.dockSlots[0].vehicleId = vehicle.id;
       vehicle.status = 'escaping';
       vehicle.dockSlotIndex = 0;
+      const wasMystery = Boolean(vehicle.mysteryHidden);
+      vehicle.mysteryHidden = false;
       this.movesCount += 1;
+      const newlyRevealed = this.revealUnblockedMysteryVehicles();
+      if (wasMystery) newlyRevealed.unshift(vehicle.id);
 
       return {
         action: 'escaped',
         vehicleId: vehicle.id,
         dockSlotIndex: 0,
         usedVip: true,
+        revealedMysteryIds: newlyRevealed,
         escapeCheck: {
           canEscape: true,
           blockedById: null,
@@ -292,12 +319,14 @@ export class GameEngine {
     vehicle.status = 'escaping';
     vehicle.dockSlotIndex = freeSlot.index;
     this.movesCount += 1;
+    const newlyRevealed = this.revealUnblockedMysteryVehicles();
 
     return {
       action: 'escaped',
       vehicleId: vehicle.id,
       dockSlotIndex: freeSlot.index,
       escapeCheck: check,
+      revealedMysteryIds: newlyRevealed,
     };
   }
 

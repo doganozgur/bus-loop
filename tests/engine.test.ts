@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { checkVehicleEscape } from '../src/engine/collision';
+import { checkTwoVehiclesOverlap, checkVehicleEscape } from '../src/engine/collision';
 import { GameEngine } from '../src/engine/gameEngine';
 import {
   sampleInfinityQueuePositions,
   sampleTopFeederPositions,
 } from '../src/engine/passengerLoop';
 import { verifyLevelSolvable } from '../src/engine/solver';
-import { getLevelById, LEVELS, MAX_LEVEL } from '../src/levels/levels';
+import {
+  getLevelById,
+  LEVELS,
+  MAX_LEVEL,
+  measureLabyrinthComplexity,
+} from '../src/levels/levels';
 
 describe('Bus Loop Rush Core Engine', () => {
   it('blocks a vehicle when another vehicle is directly in its escape path', () => {
@@ -146,25 +151,37 @@ describe('Bus Loop Rush Core Engine', () => {
     }
   });
 
-  it('scales from 200 passengers on Level 1 to exact 10,000 passengers on Level 200 with zero viewport overflow', () => {
+  it('scales single-screen from 200 (Lv 1) -> 1,584 (Lv 107) -> 2,000 (Lv 200) with zero waves and zero overflow', () => {
     const lv1 = new GameEngine(getLevelById(1));
-    const lv100 = new GameEngine(getLevelById(100));
+    const lv107 = new GameEngine(getLevelById(107));
     const lv200 = new GameEngine(getLevelById(MAX_LEVEL));
 
     expect(lv1.passengerQueue.length).toBe(200);
-    expect(lv100.passengerQueue.length).toBeGreaterThan(lv1.passengerQueue.length);
-    expect(lv200.passengerQueue.length).toBe(10000);
-    expect(lv200.totalWaves).toBeGreaterThan(10);
+    expect(lv107.passengerQueue.length).toBe(1584);
+    expect(lv200.passengerQueue.length).toBe(2000);
+    // Every single level spawns ALL vehicles at once (no multi-wave respawning!)
+    expect(lv1.totalWaves).toBe(1);
+    expect(lv107.totalWaves).toBe(1);
+    expect(lv200.totalWaves).toBe(1);
 
     // Check strict zero-overflow viewport bounds and exact 16/24/40 capacities across sampled & edge levels
-    const checkIds = [1, 2, 5, 10, 13, 18, 20, 50, 100, 150, 200];
+    const checkIds = [1, 2, 5, 10, 13, 18, 20, 25, 30, 50, 67, 100, 107, 150, 190, 200];
+    let prevTarget = 0;
     for (const id of checkIds) {
       const def = getLevelById(id);
-      const allWaveVehicles = (def.waves ?? [def.vehicles]).flat();
-      for (const v of allWaveVehicles) {
+      const eng = new GameEngine(def);
+      expect(eng.totalWaves, `Level ${id} should have 1 single wave`).toBe(1);
+      const totalCap = def.vehicles.reduce(
+        (sum, v) => sum + (v.size === 'bus' ? 40 : v.size === 'van' ? 24 : 16),
+        0
+      );
+      expect(totalCap, `Level ${id} visible vehicle capacity mismatch`).toBe(eng.passengerQueue.length);
+      expect(totalCap, `Level ${id} must strictly increase over previous`).toBeGreaterThan(prevTarget);
+      prevTarget = totalCap;
+      for (const v of def.vehicles) {
         const cap = v.size === 'bus' ? 40 : v.size === 'van' ? 24 : 16;
-        const len = v.size === 'bus' ? 1.96 : v.size === 'van' ? 1.44 : 1.04;
-        const wid = v.size === 'bus' ? 0.68 : v.size === 'van' ? 0.64 : 0.6;
+        const len = v.size === 'bus' ? 1.5 : v.size === 'van' ? 1.12 : 0.82;
+        const wid = v.size === 'bus' ? 0.52 : v.size === 'van' ? 0.49 : 0.46;
         expect([16, 24, 40]).toContain(cap);
         const halfExtent = Math.hypot(len / 2, wid / 2);
         expect(Math.abs(v.x) + halfExtent, `Level ${id} vehicle ${v.id} X overflow`).toBeLessThanOrEqual(5.45);
@@ -201,6 +218,72 @@ describe('Bus Loop Rush Core Engine', () => {
     expect(ev3).toBeNull();
     expect(engine.beltSlots[25]).toBe(v.color);
     expect(engine.phase).toBe('playing');
+  });
+
+  it('ramps up positioning complexity and mixes cars, vans, and buses in every wave on high levels (e.g. Level 67)', () => {
+    const lv1 = getLevelById(1);
+    const lv67 = getLevelById(67);
+    const lv100 = getLevelById(100);
+
+    // Every high-level first wave must contain a genuine mix of cars, vans, and buses (never all giant buses!)
+    for (const lv of [lv67, lv100]) {
+      const sizes = new Set(lv.vehicles.map((v) => v.size));
+      expect(sizes.has('car'), `Level ${lv.id} wave 1 missing cars`).toBe(true);
+      expect(sizes.has('van'), `Level ${lv.id} wave 1 missing vans`).toBe(true);
+      expect(sizes.has('bus'), `Level ${lv.id} wave 1 missing buses`).toBe(true);
+
+      const comp = measureLabyrinthComplexity(lv.vehicles);
+      expect(comp.acyclic, `Level ${lv.id} wave 1 has a deadlock cycle`).toBe(true);
+      expect(comp.peelLayers, `Level ${lv.id} wave 1 too shallow`).toBeGreaterThanOrEqual(4);
+
+      // Must include dark Mystery ('?') covered vehicles on high levels
+      const mysteryCount = lv.vehicles.filter((v) => v.mystery).length;
+      expect(mysteryCount, `Level ${lv.id} wave 1 missing Mystery (?) vehicles`).toBeGreaterThanOrEqual(2);
+
+      // Zero initial OBB overlap between any pair of vehicles in the wave
+      const specs = {
+        car: { length: 0.82, width: 0.46 },
+        van: { length: 1.12, width: 0.49 },
+        bus: { length: 1.5, width: 0.52 },
+      };
+      for (let i = 0; i < lv.vehicles.length; i++) {
+        for (let j = i + 1; j < lv.vehicles.length; j++) {
+          const a = lv.vehicles[i];
+          const b = lv.vehicles[j];
+          const overlaps = checkTwoVehiclesOverlap(
+            { ...a, ...specs[a.size] },
+            { ...b, ...specs[b.size] },
+            0.04
+          );
+          expect(overlaps, `Level ${lv.id} overlap between ${a.id} and ${b.id}`).toBe(false);
+        }
+      }
+    }
+
+    // Verify Level 67 uses an organic multi-angle pile (at least 4 distinct vehicle orientations!)
+    const distinctAngles = new Set(
+      lv67.vehicles.map((v) => Math.round((((v.angle * 180) / Math.PI) % 180 + 180) % 180 / 10))
+    );
+    expect(distinctAngles.size).toBeGreaterThanOrEqual(4);
+
+    // Verify Mystery ('?') reveal mechanic: blocked mystery vehicle starts hidden and reveals when unblocked
+    const eng67 = new GameEngine(lv67);
+    const hiddenMystery = eng67.vehicles.find((v) => v.mysteryHidden);
+    expect(hiddenMystery).toBeDefined();
+    if (hiddenMystery) {
+      expect(checkVehicleEscape(hiddenMystery, eng67.vehicles).canEscape).toBe(false);
+      // Clearing all other parked vehicles unblocks it -> revealUnblockedMysteryVehicles reveals it!
+      for (const other of eng67.vehicles) {
+        if (other.id !== hiddenMystery.id) other.status = 'departed';
+      }
+      const revealed = eng67.revealUnblockedMysteryVehicles();
+      expect(revealed).toContain(hiddenMystery.id);
+      expect(hiddenMystery.mysteryHidden).toBe(false);
+    }
+
+    // Verify Level 1 stays friendly and acyclic
+    const c1 = measureLabyrinthComplexity(lv1.vehicles);
+    expect(c1.acyclic).toBe(true);
   });
 
   it('verifies all 20 levels are 100% solvable without boosters', () => {

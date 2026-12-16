@@ -100,6 +100,20 @@ function isOutsideLot(x: number, z: number): boolean {
 }
 
 /**
+ * Exact 2D OBB overlap test between two arbitrary-angle vehicles (with optional clearance padding).
+ * Used by the organic multi-angle traffic jam packer to guarantee zero initial vehicle overlap.
+ */
+export function checkTwoVehiclesOverlap(
+  a: { x: number; z: number; angle: number; length: number; width: number },
+  b: { x: number; z: number; angle: number; length: number; width: number },
+  padding = 0.14
+): boolean {
+  const obbA = makeOBB(a.x, a.z, a.length + padding, a.width + padding, a.angle, 1.0);
+  const obbB = makeOBB(b.x, b.z, b.length + padding, b.width + padding, b.angle, 1.0);
+  return obbsOverlap(obbA, obbB);
+}
+
+/**
  * Checks whether a parked vehicle can escape along its straight ray or circular arc
  * without colliding with any other currently parked vehicle.
  */

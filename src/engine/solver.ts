@@ -47,16 +47,31 @@ export function verifyLevelSolvable(level: LevelDef): SolveReport {
     if (escapable.length === 0) break;
 
     // Score escapable vehicles: prefer vehicles that can fill the highest fraction of their seats
-    // from the current belt (and finish/free a dock slot fastest!)
+    // from the current belt, or unblock a deeper vehicle whose color IS on the belt!
     const beltCounts: Record<string, number> = {};
     for (const c of engine.beltSlots) {
       if (c) beltCounts[c] = (beltCounts[c] ?? 0) + 1;
     }
     const lookahead = engine.passengerQueue.slice(0, 64);
+
+    // Count how many parked vehicles with belt-matching colors each escapable vehicle directly unblocks
+    const unblockBonus = new Map<string, number>();
+    for (const v of engine.vehicles) {
+      if (v.status !== 'parked') continue;
+      if ((beltCounts[v.color] ?? 0) === 0) continue;
+      const chk = checkVehicleEscape(v, engine.vehicles);
+      if (!chk.canEscape && chk.blockedById) {
+        unblockBonus.set(chk.blockedById, (unblockBonus.get(chk.blockedById) ?? 0) + 1);
+      }
+    }
+
     escapable.sort((a, b) => {
       const fillA = (beltCounts[a.color] ?? 0) / a.capacity;
       const fillB = (beltCounts[b.color] ?? 0) / b.capacity;
       if (fillB !== fillA) return fillB - fillA;
+      const ubA = unblockBonus.get(a.id) ?? 0;
+      const ubB = unblockBonus.get(b.id) ?? 0;
+      if (ubB !== ubA) return ubB - ubA;
       const idxA = lookahead.indexOf(a.color);
       const idxB = lookahead.indexOf(b.color);
       return (idxA === -1 ? 999 : idxA) - (idxB === -1 ? 999 : idxB);

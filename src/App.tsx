@@ -232,6 +232,9 @@ export const App: React.FC = () => {
             res.dockSlotIndex,
             Boolean(res.usedVip)
           );
+          if (res.revealedMysteryIds && res.revealedMysteryIds.length > 0) {
+            sc.animateMysteryReveals(eng, res.revealedMysteryIds);
+          }
           if (eng.advanceWaveIfReady()) {
             sc.spawnNewVehicles(eng);
             setWaveInfo({ current: eng.waveIndex + 1, total: eng.totalWaves });
