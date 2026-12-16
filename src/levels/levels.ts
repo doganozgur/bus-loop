@@ -43,11 +43,11 @@ export function fitsSafeViewportBounds(
     [x - ux - vx, z - uz - vz],
   ];
 
-  const minZ = 1.15 + margin;
-  const maxZ = 9.55 - margin;
+  const minZ = 1.85 + margin;
+  const maxZ = 10.25 - margin;
   for (const [cx, cz] of corners) {
     if (cz < minZ || cz > maxZ) return false;
-    const tZ = Math.max(0, Math.min(1, (cz - 1.15) / (9.55 - 1.15)));
+    const tZ = Math.max(0, Math.min(1, (cz - 1.85) / (10.25 - 1.85)));
     const maxX = 5.45 - tZ * 0.35 - margin;
     if (Math.abs(cx) > maxX) return false;
   }
@@ -367,7 +367,7 @@ function layoutInterlockingLabyrinth(
   const GRID_COLS = Math.min(15, Math.max(6, Math.floor(9.4 / CELL)));
   const GRID_ROWS = Math.min(12, Math.max(5, Math.floor(7.3 / CELL)));
   const originX = -((GRID_COLS - 1) / 2) * CELL;
-  const originZ = 5.05 - ((GRID_ROWS - 1) / 2) * CELL;
+  const originZ = 5.65 - ((GRID_ROWS - 1) / 2) * CELL;
   const diff = getDifficultyFactor(levelId);
 
   const occupied: boolean[][] = Array.from({ length: GRID_ROWS }, () =>
@@ -544,8 +544,8 @@ function assignMysteryCovers(
 
   // Prefer deeper/inner vehicles for mystery tarps so outer keys remain readable
   blockedIndices.sort((a, b) => {
-    const da = Math.hypot(defs[a].x, defs[a].z - 5.35);
-    const db = Math.hypot(defs[b].x, defs[b].z - 5.35);
+    const da = Math.hypot(defs[a].x, defs[a].z - 5.95);
+    const db = Math.hypot(defs[b].x, defs[b].z - 5.95);
     return da - db + (rng() - 0.5) * 1.2;
   });
 
@@ -623,7 +623,7 @@ function layoutOrganicChaosPile(
         length: spec.length,
         width: spec.width,
         x: (rng() - 0.5) * 0.4,
-        z: 5.05 + (rng() - 0.5) * 0.3,
+        z: 5.65 + (rng() - 0.5) * 0.3,
         angle: clusterAngles[0],
       });
       continue;
@@ -697,7 +697,7 @@ function layoutOrganicChaosPile(
 
     // Deterministic fallback scan across the full lot so 100% of vehicles ALWAYS fit on ONE screen!
     if (!bestCand) {
-      outerScan: for (let sz = 1.4; sz <= 8.7; sz += 0.18) {
+      outerScan: for (let sz = 2.0; sz <= 9.5; sz += 0.18) {
         for (let sx = -4.65; sx <= 4.65; sx += 0.18) {
           for (const cAngle of [clusterAngles[i % clusterAngles.length], 0, Math.PI / 2]) {
             if (!fitsBounds(sx, sz, spec.length, spec.width, cAngle)) continue;
@@ -786,12 +786,12 @@ function layoutDiagonalLabyrinth(
       const lx = c * 1.55 * vehicleScale;
       const lz = r * 0.92 * vehicleScale;
       const wx = lx * cos - lz * sin;
-      const wz = 5.35 + lx * sin + lz * cos;
+      const wz = 5.95 + lx * sin + lz * cos;
       // Strict safe viewport check accounting for scaled vehicle half-extent!
       if (
         Math.abs(wx) + maxHalfExtent <= 5.2 &&
-        wz - maxHalfExtent >= 1.25 &&
-        wz + maxHalfExtent <= 9.55
+        wz - maxHalfExtent >= 1.9 &&
+        wz + maxHalfExtent <= 10.1
       ) {
         slots.push({ lx, lz, wx, wz, c, r });
       }
@@ -801,7 +801,7 @@ function layoutDiagonalLabyrinth(
   // Sort closest to center first so dense core forms cleanly
   slots.sort(
     (a, b) =>
-      Math.hypot(a.wx, a.wz - 5.35) - Math.hypot(b.wx, b.wz - 5.35)
+      Math.hypot(a.wx, a.wz - 5.95) - Math.hypot(b.wx, b.wz - 5.95)
   );
 
   // If fleet has more vehicles than compact diagonal slots, fall back to interlocking fortress/spiral
@@ -842,19 +842,19 @@ function layoutCrossAngleTrap(
 ): VehicleDef[] {
   const perimeterSlots: { x: number; z: number; angle: number }[] = [
     // Top horizontal wall
-    { x: -2.4, z: 2.25, angle: RIGHT },
-    { x: 0.0, z: 2.25, angle: LEFT },
-    { x: 2.4, z: 2.25, angle: RIGHT },
+    { x: -2.4, z: 2.85, angle: RIGHT },
+    { x: 0.0, z: 2.85, angle: LEFT },
+    { x: 2.4, z: 2.85, angle: RIGHT },
     // Bottom horizontal wall
-    { x: -2.4, z: 8.55, angle: LEFT },
-    { x: 0.0, z: 8.55, angle: RIGHT },
-    { x: 2.4, z: 8.55, angle: LEFT },
+    { x: -2.4, z: 9.15, angle: LEFT },
+    { x: 0.0, z: 9.15, angle: RIGHT },
+    { x: 2.4, z: 9.15, angle: LEFT },
     // Left vertical wall
-    { x: -4.15, z: 3.85, angle: DOWN },
-    { x: -4.15, z: 6.85, angle: UP },
+    { x: -4.15, z: 4.45, angle: DOWN },
+    { x: -4.15, z: 7.45, angle: UP },
     // Right vertical wall
-    { x: 4.15, z: 3.85, angle: UP },
-    { x: 4.15, z: 6.85, angle: DOWN },
+    { x: 4.15, z: 4.45, angle: UP },
+    { x: 4.15, z: 7.45, angle: DOWN },
   ];
 
   // Compact 45° diamond inner core sized safely inside the orthogonal perimeter walls
@@ -864,22 +864,22 @@ function layoutCrossAngleTrap(
   const maxCoreSpec = getScaledVehicleSpecs('van', vehicleScale);
   const corePad = Math.hypot(maxCoreSpec.length / 2, maxCoreSpec.width / 2) + 0.35 * vehicleScale;
   const maxCoreX = Math.max(1.2, 4.15 - corePad);
-  const minCoreZ = 2.25 + corePad;
-  const maxCoreZ = 8.55 - corePad;
+  const minCoreZ = 2.85 + corePad;
+  const maxCoreZ = 9.15 - corePad;
   const coreSlots: { x: number; z: number; angle: number }[] = [];
   for (let r = -2; r <= 2; r++) {
     for (let c = -2; c <= 2; c++) {
       const lx = c * 1.52 * vehicleScale;
       const lz = r * 0.96 * vehicleScale;
       const wx = lx * cos - lz * sin;
-      const wz = 5.35 + lx * sin + lz * cos;
+      const wz = 5.95 + lx * sin + lz * cos;
       if (Math.abs(wx) <= maxCoreX && wz >= minCoreZ && wz <= maxCoreZ) {
         const dir = (r + c) % 2 === 0 ? rad : rad + Math.PI;
         coreSlots.push({ x: wx, z: wz, angle: dir });
       }
     }
   }
-  coreSlots.sort((a, b) => Math.hypot(a.x, a.z - 5.35) - Math.hypot(b.x, b.z - 5.35));
+  coreSlots.sort((a, b) => Math.hypot(a.x, a.z - 5.95) - Math.hypot(b.x, b.z - 5.95));
 
   const maxSlots = perimeterSlots.length + coreSlots.length;
   if (sizes.length > maxSlots) {
@@ -937,7 +937,7 @@ function layoutConcentricRingLabyrinth(
 
   const maxBusSpec = getScaledVehicleSpecs('bus', vehicleScale);
   const maxHalfExtent = Math.hypot(maxBusSpec.length / 2, maxBusSpec.width / 2);
-  const center = { x: 0, z: 5.35 };
+  const center = { x: 0, z: 5.95 };
   const outerR = Math.min(3.2, 4.1 - maxHalfExtent);
   const ringStep = Math.max(0.95, 0.92 * vehicleScale);
   const midR = outerR - ringStep;

@@ -97,13 +97,12 @@ describe('Bus Loop Rush Core Engine', () => {
     expect(engine.dockSlots[5].unlocked).toBe(true);
   });
 
-  it('splits incoming passengers into 3 equal-ish top-down lanes and refills empty belt gaps Left -> Center -> Right', () => {
+  it('splits incoming passengers 50/50 into Left and Right side feeders and refills empty belt gaps Left -> Right', () => {
     const engine = new GameEngine(LEVELS[0]);
     const incomingTotal = engine.passengerQueue.length - engine.beltSlots.length;
-    expect(engine.lanes[0].length).toBe(Math.ceil(incomingTotal / 3));
-    expect(engine.lanes[1].length).toBe(
-      Math.ceil((incomingTotal - engine.lanes[0].length) / 2)
-    );
+    expect(engine.lanes[0].length).toBe(Math.ceil(incomingTotal / 2));
+    expect(engine.lanes[1].length).toBe(0);
+    expect(engine.lanes[2].length).toBe(Math.floor(incomingTotal / 2));
     expect(
       engine.beltSlots.length +
         engine.lanes[0].length +
@@ -119,14 +118,13 @@ describe('Bus Loop Rush Core Engine', () => {
     expect(engine.beltSlots[0]).toBe(refilled?.color);
   });
 
-  it('guarantees clean non-overlapping spacing across ∞ loop and all 3 top feeders', () => {
+  it('guarantees clean non-overlapping spacing across oval loop and Left/Right side feeders', () => {
     const loopPts = sampleInfinityQueuePositions(44, 0.48, 0.4);
     expect(loopPts.length).toBeGreaterThanOrEqual(24);
 
     const allPts = [
       ...loopPts,
       ...sampleTopFeederPositions(0, 24),
-      ...sampleTopFeederPositions(1, 24),
       ...sampleTopFeederPositions(2, 24),
     ];
 

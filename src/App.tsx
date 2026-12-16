@@ -4,9 +4,9 @@ import {
   Coins,
   Crown,
   Lock,
-  Pause,
   Play,
   RotateCcw,
+  Settings,
   ShoppingBag,
   Shuffle,
   Trophy,
@@ -454,46 +454,13 @@ export const App: React.FC = () => {
     <div className="game-shell">
       <div ref={canvasHostRef} className="canvas-host" />
 
-      {/* Top HUD */}
+      {/* Top HUD: clean minimal level title */}
       <header className="hud-top">
         <button
-          className="icon-circle-btn"
-          aria-label={t('modal.restart')}
-          onClick={() => startLevel(currentLevelId)}
+          className="level-title-clean"
+          onClick={() => setModal('levels')}
         >
-          <RotateCcw size={22} strokeWidth={2.8} />
-        </button>
-
-        <div className="hud-center">
-          <button
-            className="level-pill"
-            onClick={() => setModal('levels')}
-          >
-            <span>{t('hud.level', { n: currentLevelId })}</span>
-          </button>
-          <div className="sub-pills">
-            <button className="coin-pill" onClick={() => setModal('shop')}>
-              <Coins size={14} />
-              <span>{progress.coins}</span>
-              <ShoppingBag size={12} />
-            </button>
-            <div className="queue-pill">
-              {t('hud.passengers')}: {queueCount}
-            </div>
-            {waveInfo.total > 1 && (
-              <div className="queue-pill">
-                {waveInfo.current}/{waveInfo.total}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <button
-          className="icon-circle-btn"
-          aria-label={t('modal.pause')}
-          onClick={() => setModal('pause')}
-        >
-          <Pause size={22} strokeWidth={2.8} />
+          {t('hud.level', { n: currentLevelId })}
         </button>
       </header>
 
@@ -518,6 +485,15 @@ export const App: React.FC = () => {
       {/* Toast Notification */}
       {toast && <div className="toast">{toast}</div>}
 
+      {/* Bottom-Left Restart Button */}
+      <button
+        className="icon-circle-btn corner-action-btn left"
+        aria-label={t('modal.restart')}
+        onClick={() => startLevel(currentLevelId)}
+      >
+        <RotateCcw size={16} strokeWidth={2.8} />
+      </button>
+
       {/* Bottom Booster Bar */}
       <nav className="booster-bar">
         {(['vip', 'arrange', 'jumble'] as BoosterType[]).map((type) => {
@@ -541,13 +517,13 @@ export const App: React.FC = () => {
               ) : null}
 
               {!unlocked ? (
-                <Lock size={17} />
+                <Lock size={14} />
               ) : type === 'vip' ? (
-                <Crown size={18} />
+                <Crown size={15} />
               ) : type === 'arrange' ? (
-                <ArrowDownUp size={18} />
+                <ArrowDownUp size={15} />
               ) : (
-                <Shuffle size={18} />
+                <Shuffle size={15} />
               )}
 
               <span>
@@ -559,6 +535,15 @@ export const App: React.FC = () => {
           );
         })}
       </nav>
+
+      {/* Bottom-Right Settings Button */}
+      <button
+        className="icon-circle-btn corner-action-btn right"
+        aria-label={t('modal.settings')}
+        onClick={() => setModal('pause')}
+      >
+        <Settings size={17} strokeWidth={2.4} />
+      </button>
 
       {/* Pause & Settings Modal */}
       {modal === 'pause' && (
@@ -572,6 +557,17 @@ export const App: React.FC = () => {
             </div>
 
             <div className="stack">
+              <div className="pause-stats">
+                <button className="coin-pill" onClick={() => setModal('shop')}>
+                  <Coins size={14} />
+                  <span>{progress.coins}</span>
+                  <ShoppingBag size={12} />
+                </button>
+                <div className="queue-pill">
+                  {t('hud.passengers')}: {queueCount}
+                  {waveInfo.total > 1 ? ` (${waveInfo.current}/${waveInfo.total})` : ''}
+                </div>
+              </div>
               <div className="setting-row">
                 <span>{t('settings.sound')}</span>
                 <button

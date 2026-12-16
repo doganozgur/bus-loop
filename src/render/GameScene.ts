@@ -132,7 +132,7 @@ export interface SceneCallbacks {
   onBoardingOpportunity?: () => void;
 }
 
-const DOCK_Z = -0.35;
+const DOCK_Z = -0.15;
 
 export function getDockSlotPosition(index: number): Vec2 {
   const spacing = 1.4;
@@ -173,7 +173,7 @@ export class GameScene {
   private loopWalkerGroup = new THREE.Group();
   private loopScrollDist = 0;
   private feederRefillCooldown = 0;
-  private laneGateIndicators: THREE.Mesh[] = [];
+  private laneGateIndicators = new Map<number, THREE.Mesh>();
   private activeLaneIndex: 0 | 1 | 2 | null = 0;
   private activeDrives: AnimatedDrive[] = [];
   private activeBumps: BumpAnimation[] = [];
@@ -269,11 +269,11 @@ export class GameScene {
     this.camera.aspect = aspect;
     if (aspect < 0.72) {
       const distScale = 0.62 / Math.max(aspect, 0.42);
-      this.camera.position.set(0, 28 * distScale, 13.5 * distScale);
+      this.camera.position.set(0, 24.5 * distScale, 17.2 * distScale);
     } else {
-      this.camera.position.set(0, 27.5, 13.5);
+      this.camera.position.set(0, 24.0, 16.8);
     }
-    this.camera.lookAt(0, 0, 2.15);
+    this.camera.lookAt(0, 0, 2.05);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   };
@@ -342,7 +342,7 @@ export class GameScene {
     this.beltVisuals = [];
     this.loopScrollDist = 0;
     this.feederRefillCooldown = 0;
-    this.laneGateIndicators = [];
+    this.laneGateIndicators.clear();
     this.activeLaneIndex = engine.getActiveLaneIndex();
     this.swayingTrees = [];
     this.activeDrives = [];
@@ -388,7 +388,7 @@ export class GameScene {
     this.environmentGroup.add(grass);
 
     // Full-width, edge-to-edge darker gray Parking Lot floor (extends left, right, and bottom of screen)
-    const lotTopZ = DOCK_Z + 1.1;
+    const lotTopZ = DOCK_Z + 1.8;
     const lotDepth = 36;
     const lotFloor = new THREE.Mesh(
       new THREE.BoxGeometry(64, 0.16, lotDepth),
@@ -398,16 +398,16 @@ export class GameScene {
     lotFloor.receiveShadow = true;
     this.environmentGroup.add(lotFloor);
 
-    // Full-width darker Asphalt Boarding Dock strip
+    // Full-width taller Asphalt Boarding Dock strip (~2-lane height for spacious single-row docking)
     const dockPad = new THREE.Mesh(
-      new THREE.BoxGeometry(64, 0.15, 2.2),
+      new THREE.BoxGeometry(64, 0.15, 3.6),
       new THREE.MeshStandardMaterial({ color: this.theme.dockAsphaltColor, roughness: 0.88 })
     );
     dockPad.position.set(0, 0.005, DOCK_Z);
     dockPad.receiveShadow = true;
     this.environmentGroup.add(dockPad);
 
-    // Crisp split top curb with an open central boarding gateway (x ∈ [-1.35, +1.35]) matching Bus Fever Party!
+    // Crisp split top curb with an open central boarding gateway (x ∈ [-1.35, +1.35]) matching reference design
     const curbWallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
     const gateHalfW = 1.35;
     const sideCurbLen = 30.65;
@@ -416,22 +416,22 @@ export class GameScene {
       new THREE.BoxGeometry(sideCurbLen, 0.17, 0.14),
       curbWallMat
     );
-    topCurbLeft.position.set(-(gateHalfW + sideCurbLen / 2), 0.015, DOCK_Z - 1.12);
+    topCurbLeft.position.set(-(gateHalfW + sideCurbLen / 2), 0.015, DOCK_Z - 1.82);
     this.environmentGroup.add(topCurbLeft);
 
     const topCurbRight = new THREE.Mesh(
       new THREE.BoxGeometry(sideCurbLen, 0.17, 0.14),
       curbWallMat
     );
-    topCurbRight.position.set(gateHalfW + sideCurbLen / 2, 0.015, DOCK_Z - 1.12);
+    topCurbRight.position.set(gateHalfW + sideCurbLen / 2, 0.015, DOCK_Z - 1.82);
     this.environmentGroup.add(topCurbRight);
 
-    // Seamless dark-asphalt boarding passageway bridging the bottom of the round loop directly onto the dock
+    // Seamless dark-asphalt boarding passageway bridging the bottom of the oval loop directly onto the dock
     const gatePassage = new THREE.Mesh(
-      new THREE.BoxGeometry(gateHalfW * 2 - 0.06, 0.165, 1.15),
+      new THREE.BoxGeometry(gateHalfW * 2 - 0.06, 0.165, 1.35),
       new THREE.MeshStandardMaterial({ color: this.theme.dockAsphaltColor, roughness: 0.88 })
     );
-    gatePassage.position.set(0, 0.015, DOCK_Z - 1.48);
+    gatePassage.position.set(0, 0.015, DOCK_Z - 2.18);
     gatePassage.receiveShadow = true;
     this.environmentGroup.add(gatePassage);
 
@@ -441,7 +441,7 @@ export class GameScene {
         new THREE.BoxGeometry(0.14, 0.175, 0.56),
         curbWallMat
       );
-      gateCorner.position.set(side * gateHalfW, 0.018, DOCK_Z - 1.34);
+      gateCorner.position.set(side * gateHalfW, 0.018, DOCK_Z - 2.04);
       this.environmentGroup.add(gateCorner);
     }
 
@@ -465,13 +465,13 @@ export class GameScene {
       roughness: 0.72,
     });
 
-    this.laneGateIndicators = [];
+    this.laneGateIndicators.clear();
 
-    ([0, 1, 2] as const).forEach((laneIdx) => {
-      const rampPts = sampleFeederRampTrack(laneIdx, 46);
+    ([0, 2] as const).forEach((laneIdx) => {
+      const rampPts = sampleFeederRampTrack(laneIdx, 56);
       for (const pt of rampPts) {
         const curbDisc = new THREE.Mesh(
-          new THREE.CylinderGeometry(1.04, 1.06, 0.06, 18),
+          new THREE.CylinderGeometry(1.18, 1.2, 0.06, 18),
           curbMat
         );
         curbDisc.position.set(pt.x, 0.0, pt.z);
@@ -479,7 +479,7 @@ export class GameScene {
         this.environmentGroup.add(curbDisc);
 
         const innerDisc = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.92, 0.92, 0.08, 18),
+          new THREE.CylinderGeometry(1.06, 1.06, 0.08, 18),
           trackMat
         );
         innerDisc.position.set(pt.x, 0.012, pt.z);
@@ -487,7 +487,7 @@ export class GameScene {
         this.environmentGroup.add(innerDisc);
       }
 
-      // Downward arrow indicator where each sweeping ramp merges into the ∞ loop
+      // Inward arrow indicator where each side feeder road merges into the oval loop
       const entryPt = rampPts[0];
       const arrowCanvas = document.createElement('canvas');
       arrowCanvas.width = 64;
@@ -506,7 +506,7 @@ export class GameScene {
       actx.fill();
       const arrowTex = new THREE.CanvasTexture(arrowCanvas);
       const indicator = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.62, 0.62),
+        new THREE.PlaneGeometry(0.66, 0.66),
         new THREE.MeshBasicMaterial({
           map: arrowTex,
           color: laneIdx === 0 ? 0x22c55e : 0x94a3b8,
@@ -515,16 +515,18 @@ export class GameScene {
         })
       );
       indicator.rotation.x = -Math.PI / 2;
-      indicator.position.set(entryPt.x, 0.075, entryPt.z + 0.15);
+      // Rotate downward arrow to point right (lane 0) or left (lane 2) into the oval
+      indicator.rotation.z = laneIdx === 0 ? Math.PI / 2 : -Math.PI / 2;
+      indicator.position.set(entryPt.x + (laneIdx === 0 ? -0.35 : 0.35), 0.075, entryPt.z);
       this.environmentGroup.add(indicator);
-      this.laneGateIndicators.push(indicator);
+      this.laneGateIndicators.set(laneIdx, indicator);
     });
 
-    // 2. Round Passenger Loop Track (fits 4-abreast running crowd cleanly!)
+    // 2. Wide Horizontal Passenger Loop Track (fits 4-abreast 1.3x running crowd cleanly!)
     const infinityPoints = sampleLoopTrack('figure8', 130);
     for (const pt of infinityPoints) {
       const curbDisc = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.96, 0.98, 0.06, 18),
+        new THREE.CylinderGeometry(1.12, 1.14, 0.06, 18),
         curbMat
       );
       curbDisc.position.set(pt.x, 0.0, pt.z);
@@ -532,7 +534,7 @@ export class GameScene {
       this.environmentGroup.add(curbDisc);
 
       const innerDisc = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.84, 0.84, 0.082, 18),
+        new THREE.CylinderGeometry(1.0, 1.0, 0.082, 18),
         trackMat
       );
       innerDisc.position.set(pt.x, 0.013, pt.z);
@@ -540,13 +542,13 @@ export class GameScene {
       this.environmentGroup.add(innerDisc);
     }
 
-    // Crisp inner green grass island + white inner curb sized to the exact inner opening (1.34 × 0.89)
+    // Crisp inner green grass island + white inner curb sized to the wider horizontal oval opening
     const innerCurbIsland = new THREE.Mesh(
       new THREE.CylinderGeometry(1, 1, 0.092, 48),
       curbMat
     );
-    innerCurbIsland.scale.set(1.42, 1, 0.97);
-    innerCurbIsland.position.set(0, 0.014, -4.35);
+    innerCurbIsland.scale.set(1.62, 1, 0.68);
+    innerCurbIsland.position.set(0, 0.014, -4.8);
     innerCurbIsland.receiveShadow = true;
     this.environmentGroup.add(innerCurbIsland);
 
@@ -554,8 +556,8 @@ export class GameScene {
       new THREE.CylinderGeometry(1, 1, 0.098, 48),
       new THREE.MeshStandardMaterial({ color: 0x58b96a, roughness: 0.9 })
     );
-    innerGrassIsland.scale.set(1.32, 1, 0.87);
-    innerGrassIsland.position.set(0, 0.016, -4.35);
+    innerGrassIsland.scale.set(1.52, 1, 0.58);
+    innerGrassIsland.position.set(0, 0.016, -4.8);
     innerGrassIsland.receiveShadow = true;
     this.environmentGroup.add(innerGrassIsland);
 
@@ -583,14 +585,14 @@ export class GameScene {
 
       const canvas = document.createElement('canvas');
       canvas.width = 128;
-      canvas.height = 192;
+      canvas.height = 240;
       const ctx = canvas.getContext('2d')!;
-      ctx.clearRect(0, 0, 128, 192);
+      ctx.clearRect(0, 0, 128, 240);
 
       ctx.strokeStyle = `#${outlineColor.toString(16).padStart(6, '0')}`;
-      ctx.lineWidth = 11;
+      ctx.lineWidth = 10;
       ctx.beginPath();
-      ctx.roundRect(10, 10, 108, 172, 20);
+      ctx.roundRect(10, 10, 108, 220, 20);
       ctx.stroke();
 
       if (slot.type === 'vip') {
@@ -600,7 +602,7 @@ export class GameScene {
         ctx.font = 'bold 34px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('VIP', 64, 96);
+        ctx.fillText('VIP', 64, 120);
       } else if (!slot.unlocked) {
         ctx.fillStyle = 'rgba(34, 197, 94, 0.22)';
         ctx.fill();
@@ -608,13 +610,13 @@ export class GameScene {
         ctx.font = 'bold 68px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('+', 64, 96);
+        ctx.fillText('+', 64, 120);
       }
 
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       const plane = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.18, 1.68),
+        new THREE.PlaneGeometry(1.18, 2.25),
         new THREE.MeshBasicMaterial({ map: tex, transparent: true })
       );
       plane.rotation.x = -Math.PI / 2;
@@ -630,14 +632,14 @@ export class GameScene {
   }
 
   private addSceneryProps(scenery: 'shelters' | 'benches'): void {
-    // Lush multi-tiered cartoon trees that gently sway in the breeze
+    // Lush multi-tiered cartoon trees placed neatly above and below the side feeder roads
     const treePositions: Vec2[] = [
-      { x: -6.3, z: -5.7 },
-      { x: -5.8, z: -2.4 },
-      { x: 6.3, z: -5.7 },
-      { x: 5.8, z: -2.4 },
-      { x: -6.8, z: -4.0 },
-      { x: 6.8, z: -4.0 },
+      { x: -5.2, z: -8.65 },
+      { x: 5.2, z: -8.65 },
+      { x: -6.4, z: -2.95 },
+      { x: 6.4, z: -2.95 },
+      { x: -7.2, z: -8.95 },
+      { x: 7.2, z: -8.95 },
     ];
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
     const leafDarkMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.65 });
@@ -669,10 +671,10 @@ export class GameScene {
     // Colorful little park flower clusters on the lawn
     const flowerColors = [0xfef08a, 0xf9a8d4, 0x93c5fd, 0xfdba74];
     const flowerSpots: Vec2[] = [
-      { x: -4.8, z: -6.4 },
-      { x: 4.8, z: -6.4 },
-      { x: -6.2, z: -1.4 },
-      { x: 6.2, z: -1.4 },
+      { x: -3.5, z: -8.05 },
+      { x: 3.5, z: -8.05 },
+      { x: -4.4, z: -2.75 },
+      { x: 4.4, z: -2.75 },
     ];
     flowerSpots.forEach((fs, idx) => {
       const mat = new THREE.MeshBasicMaterial({ color: flowerColors[idx % flowerColors.length] });
@@ -687,34 +689,34 @@ export class GameScene {
       const roofMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.3 });
       const stripeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
       const postMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.4 });
-      for (const sx of [-5.25, 5.25]) {
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 1.9), roofMat);
-        roof.position.set(sx, 1.08, -4.4);
+      for (const sx of [-4.2, 4.2]) {
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 1.7), roofMat);
+        roof.position.set(sx, 1.08, -7.75);
         roof.castShadow = true;
         this.environmentGroup.add(roof);
 
-        const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.06, 0.45), stripeMat);
-        stripe.position.set(sx, 1.13, -4.4);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.06, 0.42), stripeMat);
+        stripe.position.set(sx, 1.13, -7.75);
         this.environmentGroup.add(stripe);
 
-        for (const dz of [-0.75, 0.75]) {
+        for (const dz of [-0.65, 0.65]) {
           const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.06, 8), postMat);
-          post.position.set(sx, 0.53, -4.4 + dz);
+          post.position.set(sx, 0.53, -7.75 + dz);
           this.environmentGroup.add(post);
         }
       }
     } else {
       const woodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.7 });
       const legMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 });
-      for (const sx of [-5.3, 5.3]) {
+      for (const sx of [-4.2, 4.2]) {
         const seat = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.1, 1.45), woodMat);
-        seat.position.set(sx, 0.32, -4.4);
+        seat.position.set(sx, 0.32, -7.75);
         seat.castShadow = true;
         this.environmentGroup.add(seat);
 
         for (const dz of [-0.55, 0.55]) {
           const leg = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.3, 0.08), legMat);
-          leg.position.set(sx, 0.15, -4.4 + dz);
+          leg.position.set(sx, 0.15, -7.75 + dz);
           this.environmentGroup.add(leg);
         }
       }
@@ -1540,9 +1542,9 @@ export class GameScene {
         this.feederRefillCooldown = Math.max(0, this.feederRefillCooldown - dt);
       }
       const feederEntries: readonly Vec2[] = [
-        { x: -1.85, z: -5.45 }, // Left road junction on 4-lane round circle
-        { x: 0, z: -6.2 },      // Center road junction on 4-lane round circle
-        { x: 1.85, z: -5.45 },  // Right road junction on 4-lane round circle
+        { x: -2.65, z: -4.65 }, // Left side road junction on wide oval
+        { x: 0, z: -6.2 },      // Unused center
+        { x: 2.65, z: -4.65 },  // Right side road junction on wide oval
       ];
       let anyRefilled = false;
       let bestGap: { slot: BeltSlotVisual; dist: number } | null = null;

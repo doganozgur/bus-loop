@@ -189,11 +189,11 @@ function buildRawLoopCurve(shape: LoopShape): Vec2[] {
   }
 
   if (shape === 'figure8') {
-    // True round circle positioned cleanly above the dock top curb (z = -1.47) with zero overlap!
+    // Wide horizontal oval positioned cleanly above the taller dock top curb (z = -1.97) with zero overlap!
     const pts: Vec2[] = [];
-    const ringCz = -4.35;
-    const rx = 2.3;
-    const rz = 1.85;
+    const ringCz = -4.8;
+    const rx = 2.65;
+    const rz = 1.58;
     const steps = 240;
     for (let i = 0; i <= steps; i++) {
       const u = i / steps;
@@ -303,72 +303,62 @@ export const FEEDER_ENTRY_Z = -5.0;
 /** Exact tight crowd spacing between passengers in each top feeder lane. */
 export const PASSENGER_LANE_SPACING = 0.46;
 
-/** Number of passengers standing side-by-side (4 abreast) in each of the 3 top feeder roads. */
+/** Number of passengers standing side-by-side (4 abreast) in each side feeder road. */
 export const FEEDER_COLS = 4;
 
-/** Lateral shoulder-to-shoulder spacing across the 4 columns in a feeder road (dipdibe mass!). */
-export const FEEDER_COL_SPACING = 0.36;
+/** Lateral shoulder-to-shoulder spacing across the 4 columns in a feeder road (scaled for 1.3x passengers). */
+export const FEEDER_COL_SPACING = 0.43;
 
-/** Forward/backward spacing between consecutive 4-passenger rows in a feeder road (dipdibe mass!). */
-export const FEEDER_ROW_SPACING = 0.36;
+/** Forward/backward spacing between consecutive 4-passenger rows in a feeder road (6 rows visible per side on mobile). */
+export const FEEDER_ROW_SPACING = 0.44;
 
-/** Max visible rows per top feeder road (fills past top of screen while keeping 60 FPS on mobile). */
+/** Max visible rows per side feeder road (fills past screen edge while keeping 60 FPS on mobile). */
 export const FEEDER_MAX_VISIBLE_ROWS = 20;
 
-/** Number of parallel running passenger lanes (4 abreast) around the round circle. */
+/** Number of parallel running passenger lanes (4 abreast) around the oval. */
 export const BELT_LANES = 4;
 
-/** Lateral spacing between the 4 side-by-side big-head passengers on the round circle (dipdibe!). */
-export const BELT_LANE_SPACING = 0.35;
+/** Lateral spacing between the 4 side-by-side big-head passengers on the oval (scaled for 1.3x passengers). */
+export const BELT_LANE_SPACING = 0.43;
 
-/** Dense 4-abreast mass-packed crowd around the round circle (38 rows × 4 abreast = 152 runners!). */
-export const LOOP_VISIBLE_SLOTS = 38 * BELT_LANES;
+/** Dense 4-abreast mass-packed crowd around the oval (32 rows × 4 abreast = 128 runners). */
+export const LOOP_VISIBLE_SLOTS = 32 * BELT_LANES;
 
 /**
- * Splits the total passenger queue into 3 equal-ish thirds:
- * - Lane 0 (Left): first 1/3
- * - Lane 1 (Center): middle 1/3
- * - Lane 2 (Right): last 1/3
+ * Splits the total passenger queue 50/50 into Left (Lane 0) and Right (Lane 2) side feeders.
  */
 export function splitIntoThreeLanes(
   queue: GameColor[]
 ): [GameColor[], GameColor[], GameColor[]] {
-  const total = queue.length;
-  const firstThird = Math.ceil(total / 3);
-  const secondThird = Math.ceil((total - firstThird) / 2);
-
-  const left = queue.slice(0, firstThird);
-  const center = queue.slice(firstThird, firstThird + secondThird);
-  const right = queue.slice(firstThird + secondThird);
-  return [left, center, right];
+  const half = Math.ceil(queue.length / 2);
+  const left = queue.slice(0, half);
+  const right = queue.slice(half);
+  return [left, [], right];
 }
 
 /**
- * Generates raw polyline points for the 3 top-down feeder lines matching the user's sketch:
- * - Lane 0 (Left): curves from top-left down onto the top crest of the Left ∞ lobe (-3.1, -6.2)
- * - Lane 1 (Center): drops straight from top-center down toward the center X (0, -5.2)
- * - Lane 2 (Right): curves from top-right down onto the top crest of the Right ∞ lobe (+3.1, -6.2)
+ * Generates raw polyline points for the 2 side feeder roads sweeping into the oval loop:
+ * - Lane 0 (Left): sweeps smoothly from the left side edge into the left flank of the oval (-2.65, -4.25)
+ * - Lane 1 (Center): unused (kept empty so top-center green park stays completely open)
+ * - Lane 2 (Right): mirrors Lane 0 from the right side edge into the right flank of the oval (+2.65, -4.25)
  */
 export function buildFeederRampCurve(laneIndex: 0 | 1 | 2): Vec2[] {
   const pts: Vec2[] = [];
   const steps = 60;
 
   for (let i = 0; i <= steps; i++) {
-    const u = i / steps; // 0 = junction on 4-lane round circle, 1 = high above top of screen
+    const u = i / steps; // 0 = junction on left/right side of oval, 1 = past outer screen edge
     if (laneIndex === 0) {
-      // Sweeps down-right from top-left onto upper-left arc of the round circle (-1.85, -5.45)
-      const x = -1.85 - u * 3.2 - Math.sin(u * Math.PI * 0.65) * 1.05;
-      const z = -5.45 - u * 7.75;
+      const x = -2.65 - u * 8.2;
+      const z = -4.65 - Math.pow(u, 1.75) * 8.5;
       pts.push({ x, z });
     } else if (laneIndex === 1) {
-      // Straight vertical line from top-center down to top crest of the round circle (0, -6.20)
       const x = 0;
       const z = -6.2 - u * 7.0;
       pts.push({ x, z });
     } else {
-      // Sweeps down-left from top-right onto upper-right arc of the round circle (+1.85, -5.45)
-      const x = 1.85 + u * 3.2 + Math.sin(u * Math.PI * 0.65) * 1.05;
-      const z = -5.45 - u * 7.75;
+      const x = 2.65 + u * 8.2;
+      const z = -4.65 - Math.pow(u, 1.75) * 8.5;
       pts.push({ x, z });
     }
   }
@@ -445,7 +435,7 @@ export function sampleTopFeederPositions(
   consumedCount = 0
 ): Vec2[] {
   const table = getFeederTable(laneIndex);
-  const startOffset = 1.25;
+  const startOffset = 1.35;
   const maxVisible = Math.min(count, FEEDER_MAX_VISIBLE_ROWS * FEEDER_COLS);
   const baseRow = Math.floor(consumedCount / FEEDER_COLS);
   const out: Vec2[] = [];

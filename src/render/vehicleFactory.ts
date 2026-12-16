@@ -187,6 +187,19 @@ function createMysteryMarkTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function getTintedGlassColor(color: GameColor): THREE.Color {
+  // Blend the vehicle's own color with dark charcoal and gently mute saturation
+  // so windows look dark/blackish with a subtle, faded tint of the car's own hue.
+  const tinted = new THREE.Color(COLOR_PALETTE[color].hex).lerp(
+    new THREE.Color('#1a1f28'),
+    0.58
+  );
+  const hsl = { h: 0, s: 0, l: 0 };
+  tinted.getHSL(hsl);
+  tinted.setHSL(hsl.h, hsl.s * 0.72, Math.min(hsl.l, 0.32));
+  return tinted;
+}
+
 export function createVehicleMesh(
   id: string,
   color: GameColor,
@@ -245,11 +258,11 @@ export function createVehicleMesh(
     metalness: 0.1,
   });
   const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x334155,
-    roughness: 0.38,
-    metalness: 0.18,
+    color: getTintedGlassColor(color),
+    roughness: 0.32,
+    metalness: 0.14,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.88,
   });
   const wheelMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
@@ -261,10 +274,10 @@ export function createVehicleMesh(
     metalness: 0.3,
   });
   const headlightMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
-    emissive: 0xfef3c7,
-    emissiveIntensity: 0.18,
-    roughness: 0.25,
+    color: 0xe6d799,
+    emissive: 0xd4be6a,
+    emissiveIntensity: 0.08,
+    roughness: 0.35,
   });
   const taillightMat = new THREE.MeshStandardMaterial({
     color: 0xb91c1c,
@@ -369,8 +382,8 @@ export function createVehicleMesh(
 
   // Subtle Headlights (+X) & compact red Taillights (-X)
   for (const side of [-1, 1]) {
-    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), headlightMat);
-    hl.scale.set(0.55, 0.85, 1.1);
+    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), headlightMat);
+    hl.scale.set(0.5, 0.78, 0.95);
     hl.position.set(baseLength / 2 - 0.01, 0.24, side * (baseWidth * 0.31));
     hl.userData = { vehicleId: id, isLight: true };
     bodyGroup.add(hl);
@@ -435,6 +448,7 @@ export function updateVehicleAppearance(
   const palette = COLOR_PALETTE[color];
   const bodyColor = mysteryHidden ? new THREE.Color('#3b414b') : new THREE.Color(palette.hex);
   const accentColor = mysteryHidden ? new THREE.Color('#272b33') : new THREE.Color(palette.accentHex);
+  const glassColor = getTintedGlassColor(color);
   const roofTex = mysteryHidden
     ? createMysteryRoofTexture()
     : createRoofTexture(color, colorblindMode);
@@ -456,7 +470,12 @@ export function updateVehicleAppearance(
     } else if (obj.userData?.isAccent && obj.material instanceof THREE.MeshStandardMaterial) {
       obj.material.color.copy(accentColor);
       obj.material.roughness = mysteryHidden ? 0.82 : 0.36;
-    } else if (obj.userData?.isGlass || obj.userData?.isLight) {
+    } else if (obj.userData?.isGlass) {
+      obj.visible = !mysteryHidden;
+      if (obj.material instanceof THREE.MeshStandardMaterial) {
+        obj.material.color.copy(glassColor);
+      }
+    } else if (obj.userData?.isLight) {
       obj.visible = !mysteryHidden;
     }
   });
@@ -623,6 +642,8 @@ export function createPassengerMesh(color: GameColor): THREE.Group {
   head.position.y = 0.33;
   head.castShadow = true;
   upperBody.add(head);
+
+  group.scale.setScalar(1.3);
 
   group.userData = {
     leftArm: leftArmPivot,

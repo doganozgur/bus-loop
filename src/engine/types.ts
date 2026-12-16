@@ -192,6 +192,6 @@ export const BOOSTER_UNLOCK_LEVELS: Record<BoosterType, number> = {
 export const LOT_BOUNDS = {
   minX: -6.2,
   maxX: 6.2,
-  minZ: 0.9,
+  minZ: 1.65,
   maxZ: 11.4,
 };
