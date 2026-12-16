@@ -139,17 +139,17 @@ function buildRawLoopCurve(shape: LoopShape): Vec2[] {
   }
 
   if (shape === 'figure8') {
-    // Clean horizontal Infinity (∞) Lemniscate sitting right above the dock (no bottom chute!)
+    // True round circle positioned cleanly above the dock top curb (z = -1.47) with zero overlap!
     const pts: Vec2[] = [];
-    const infCz = -3.55;
-    const rx = 4.4;
-    const rz = 1.45;
-    const steps = 320;
+    const ringCz = -4.35;
+    const rx = 2.3;
+    const rz = 1.85;
+    const steps = 240;
     for (let i = 0; i <= steps; i++) {
       const u = i / steps;
       const theta = u * Math.PI * 2;
-      const x = Math.sin(theta) * rx;
-      const z = infCz + Math.sin(theta * 2) * rz;
+      const x = Math.cos(theta) * rx;
+      const z = ringCz + Math.sin(theta) * rz;
       pts.push({ x, z });
     }
     return pts;
@@ -256,17 +256,23 @@ export const PASSENGER_LANE_SPACING = 0.46;
 /** Number of passengers standing side-by-side (4 abreast) in each of the 3 top feeder roads. */
 export const FEEDER_COLS = 4;
 
-/** Lateral shoulder-to-shoulder spacing across the 4 columns in a feeder road. */
-export const FEEDER_COL_SPACING = 0.38;
+/** Lateral shoulder-to-shoulder spacing across the 4 columns in a feeder road (dipdibe mass!). */
+export const FEEDER_COL_SPACING = 0.36;
 
-/** Forward/backward spacing between consecutive 4-passenger rows in a feeder road. */
-export const FEEDER_ROW_SPACING = 0.42;
+/** Forward/backward spacing between consecutive 4-passenger rows in a feeder road (dipdibe mass!). */
+export const FEEDER_ROW_SPACING = 0.36;
 
 /** Max visible rows per top feeder road (fills past top of screen while keeping 60 FPS on mobile). */
-export const FEEDER_MAX_VISIBLE_ROWS = 18;
+export const FEEDER_MAX_VISIBLE_ROWS = 20;
 
-/** Dense crowd slots around the ∞ loop (shoulder-to-shoulder lively crowd). */
-export const LOOP_VISIBLE_SLOTS = 52;
+/** Number of parallel running passenger lanes (4 abreast) around the round circle. */
+export const BELT_LANES = 4;
+
+/** Lateral spacing between the 4 side-by-side big-head passengers on the round circle (dipdibe!). */
+export const BELT_LANE_SPACING = 0.35;
+
+/** Dense 4-abreast mass-packed crowd around the round circle (38 rows × 4 abreast = 152 runners!). */
+export const LOOP_VISIBLE_SLOTS = 38 * BELT_LANES;
 
 /**
  * Splits the total passenger queue into 3 equal-ish thirds:
@@ -298,21 +304,21 @@ export function buildFeederRampCurve(laneIndex: 0 | 1 | 2): Vec2[] {
   const steps = 60;
 
   for (let i = 0; i <= steps; i++) {
-    const u = i / steps; // 0 = junction on ∞ loop, 1 = high above top of screen
+    const u = i / steps; // 0 = junction on 4-lane round circle, 1 = high above top of screen
     if (laneIndex === 0) {
-      // Sweeps down-right from top-left onto top crest of Left ∞ lobe (-3.1, -5.0)
-      const x = -3.1 - u * 2.3 - Math.sin(u * Math.PI * 0.5) * 0.45;
-      const z = -5.0 - u * 8.2;
+      // Sweeps down-right from top-left onto upper-left arc of the round circle (-1.85, -5.45)
+      const x = -1.85 - u * 3.2 - Math.sin(u * Math.PI * 0.65) * 1.05;
+      const z = -5.45 - u * 7.75;
       pts.push({ x, z });
     } else if (laneIndex === 1) {
-      // Straight vertical line from top-center down to center of ∞ loop (0, -4.15)
+      // Straight vertical line from top-center down to top crest of the round circle (0, -6.20)
       const x = 0;
-      const z = -4.15 - u * 9.05;
+      const z = -6.2 - u * 7.0;
       pts.push({ x, z });
     } else {
-      // Sweeps down-left from top-right onto top crest of Right ∞ lobe (+3.1, -5.0)
-      const x = 3.1 + u * 2.3 + Math.sin(u * Math.PI * 0.5) * 0.45;
-      const z = -5.0 - u * 8.2;
+      // Sweeps down-left from top-right onto upper-right arc of the round circle (+1.85, -5.45)
+      const x = 1.85 + u * 3.2 + Math.sin(u * Math.PI * 0.65) * 1.05;
+      const z = -5.45 - u * 7.75;
       pts.push({ x, z });
     }
   }
@@ -389,7 +395,7 @@ export function sampleTopFeederPositions(
   consumedCount = 0
 ): Vec2[] {
   const table = getFeederTable(laneIndex);
-  const startOffset = laneIndex === 1 ? 1.15 : 1.0;
+  const startOffset = 1.25;
   const maxVisible = Math.min(count, FEEDER_MAX_VISIBLE_ROWS * FEEDER_COLS);
   const baseRow = Math.floor(consumedCount / FEEDER_COLS);
   const out: Vec2[] = [];
@@ -425,13 +431,38 @@ export function sampleTopFeederPositions(
 }
 
 /**
- * Samples a point at a wrapped arc-length distance along the infinity (∞) loop.
+ * Samples a point and forward tangent at a wrapped arc-length distance along the round circle,
+ * offset laterally into one of the parallel moving lanes (lane = 0 .. BELT_LANES - 1).
  */
-export function sampleInfinityLoopAt(dist: number): { pos: Vec2; totalLen: number } {
+export function sampleInfinityLoopAt(
+  dist: number,
+  lane = 0
+): { pos: Vec2; centerPos: Vec2; tangent: Vec2; totalLen: number } {
   const table = getTrackTable('figure8');
   const wrapped = ((dist % table.totalLen) + table.totalLen) % table.totalLen;
+  const centerPos = sampleAtDistance(table, wrapped);
+
+  const prevD = ((wrapped - 0.16) % table.totalLen + table.totalLen) % table.totalLen;
+  const nextD = (wrapped + 0.16) % table.totalLen;
+  const pPrev = sampleAtDistance(table, prevD);
+  const pNext = sampleAtDistance(table, nextD);
+  const dx = pNext.x - pPrev.x;
+  const dz = pNext.z - pPrev.z;
+  const len = Math.hypot(dx, dz) || 1;
+  const tx = dx / len;
+  const tz = dz / len;
+  const nx = -tz;
+  const nz = tx;
+
+  const lateral = (lane - (BELT_LANES - 1) / 2) * BELT_LANE_SPACING;
+
   return {
-    pos: sampleAtDistance(table, wrapped),
+    pos: {
+      x: centerPos.x + nx * lateral,
+      z: centerPos.z + nz * lateral,
+    },
+    centerPos,
+    tangent: { x: tx, z: tz },
     totalLen: table.totalLen,
   };
 }

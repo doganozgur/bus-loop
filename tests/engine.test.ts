@@ -115,7 +115,7 @@ describe('Bus Loop Rush Core Engine', () => {
 
   it('guarantees clean non-overlapping spacing across ∞ loop and all 3 top feeders', () => {
     const loopPts = sampleInfinityQueuePositions(44, 0.48, 0.4);
-    expect(loopPts.length).toBeGreaterThanOrEqual(36);
+    expect(loopPts.length).toBeGreaterThanOrEqual(24);
 
     const allPts = [
       ...loopPts,

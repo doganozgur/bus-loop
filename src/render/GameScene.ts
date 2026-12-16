@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildDockRoute } from '../engine/collision';
 import { GameEngine } from '../engine/gameEngine';
 import {
+  BELT_LANES,
   FEEDER_ROW_SPACING,
   LANE_GATE_Z,
   LANE_X,
@@ -14,6 +15,7 @@ import {
 import { COLOR_PALETTE, GameColor, Vec2 } from '../engine/types';
 import { BUS_PARK_THEME, GameTheme } from './theme';
 import {
+  animatePassengerLimbs,
   createPassengerMesh,
   createVehicleMesh,
   updateVehicleAppearance,
@@ -108,6 +110,7 @@ interface ManagedPassenger {
 interface BeltSlotVisual {
   slotIndex: number;
   baseDistance: number;
+  lane: number;
   color: GameColor | null;
   mesh: THREE.Group | null;
   phaseOffset: number;
@@ -403,13 +406,43 @@ export class GameScene {
     dockPad.receiveShadow = true;
     this.environmentGroup.add(dockPad);
 
-    // Crisp curb & road lane dividers separating Park -> Dock -> Parking Lot
-    const topCurb = new THREE.Mesh(
-      new THREE.BoxGeometry(64, 0.17, 0.14),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 })
+    // Crisp split top curb with an open central boarding gateway (x ∈ [-1.35, +1.35]) matching Bus Fever Party!
+    const curbWallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
+    const gateHalfW = 1.35;
+    const sideCurbLen = 30.65;
+
+    const topCurbLeft = new THREE.Mesh(
+      new THREE.BoxGeometry(sideCurbLen, 0.17, 0.14),
+      curbWallMat
     );
-    topCurb.position.set(0, 0.015, DOCK_Z - 1.12);
-    this.environmentGroup.add(topCurb);
+    topCurbLeft.position.set(-(gateHalfW + sideCurbLen / 2), 0.015, DOCK_Z - 1.12);
+    this.environmentGroup.add(topCurbLeft);
+
+    const topCurbRight = new THREE.Mesh(
+      new THREE.BoxGeometry(sideCurbLen, 0.17, 0.14),
+      curbWallMat
+    );
+    topCurbRight.position.set(gateHalfW + sideCurbLen / 2, 0.015, DOCK_Z - 1.12);
+    this.environmentGroup.add(topCurbRight);
+
+    // Seamless dark-asphalt boarding passageway bridging the bottom of the round loop directly onto the dock
+    const gatePassage = new THREE.Mesh(
+      new THREE.BoxGeometry(gateHalfW * 2 - 0.06, 0.165, 1.15),
+      new THREE.MeshStandardMaterial({ color: this.theme.dockAsphaltColor, roughness: 0.88 })
+    );
+    gatePassage.position.set(0, 0.015, DOCK_Z - 1.48);
+    gatePassage.receiveShadow = true;
+    this.environmentGroup.add(gatePassage);
+
+    // Short vertical white curb corners framing the open boarding gateway
+    for (const side of [-1, 1]) {
+      const gateCorner = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.175, 0.56),
+        curbWallMat
+      );
+      gateCorner.position.set(side * gateHalfW, 0.018, DOCK_Z - 1.34);
+      this.environmentGroup.add(gateCorner);
+    }
 
     const roadDivider = new THREE.Mesh(
       new THREE.BoxGeometry(64, 0.165, 0.1),
@@ -486,11 +519,11 @@ export class GameScene {
       this.laneGateIndicators.push(indicator);
     });
 
-    // 2. Revolving Infinity (∞) Passenger Loop Track sitting cleanly right above the dock
+    // 2. Round Passenger Loop Track (fits 4-abreast running crowd cleanly!)
     const infinityPoints = sampleLoopTrack('figure8', 130);
     for (const pt of infinityPoints) {
       const curbDisc = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.62, 0.64, 0.06, 14),
+        new THREE.CylinderGeometry(0.96, 0.98, 0.06, 18),
         curbMat
       );
       curbDisc.position.set(pt.x, 0.0, pt.z);
@@ -498,13 +531,32 @@ export class GameScene {
       this.environmentGroup.add(curbDisc);
 
       const innerDisc = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.5, 0.5, 0.082, 14),
+        new THREE.CylinderGeometry(0.84, 0.84, 0.082, 18),
         trackMat
       );
       innerDisc.position.set(pt.x, 0.013, pt.z);
       innerDisc.receiveShadow = true;
       this.environmentGroup.add(innerDisc);
     }
+
+    // Crisp inner green grass island + white inner curb sized to the exact inner opening (1.34 × 0.89)
+    const innerCurbIsland = new THREE.Mesh(
+      new THREE.CylinderGeometry(1, 1, 0.092, 48),
+      curbMat
+    );
+    innerCurbIsland.scale.set(1.42, 1, 0.97);
+    innerCurbIsland.position.set(0, 0.014, -4.35);
+    innerCurbIsland.receiveShadow = true;
+    this.environmentGroup.add(innerCurbIsland);
+
+    const innerGrassIsland = new THREE.Mesh(
+      new THREE.CylinderGeometry(1, 1, 0.098, 48),
+      new THREE.MeshStandardMaterial({ color: 0x58b96a, roughness: 0.9 })
+    );
+    innerGrassIsland.scale.set(1.32, 1, 0.87);
+    innerGrassIsland.position.set(0, 0.016, -4.35);
+    innerGrassIsland.receiveShadow = true;
+    this.environmentGroup.add(innerGrassIsland);
 
     this.addSceneryProps(engine.level.scenery);
   }
@@ -790,29 +842,24 @@ export class GameScene {
     const snapshot = this.beltVisuals
       .filter((b) => b.color !== null && !b.entryAnim)
       .map((b) => {
-        const { pos } = sampleInfinityLoopAt(b.baseDistance + this.loopScrollDist);
+        const { pos } = sampleInfinityLoopAt(b.baseDistance + this.loopScrollDist, b.lane);
         return { idx: b.slotIndex, x: pos.x, z: pos.z };
       });
 
     for (let slotIdx = 0; slotIdx < 8; slotIdx++) {
       const dockPos = getDockSlotPosition(slotIdx);
-      const isLeftSide = dockPos.x < 0;
+      const anchorX = Math.max(-2.35, Math.min(2.35, dockPos.x));
 
       const eligible = snapshot.filter((p) => {
         // Must be on the front/bottom arc facing the docked cars (never from the top half)
-        if (p.z < -2.95) return false;
-        // Must be on the approaching lobe matching this dock slot's side
-        if (isLeftSide ? p.x > 0.35 : p.x < -0.35) return false;
-        // Must be physically close to this parked vehicle
-        if (Math.abs(p.x - dockPos.x) > 2.75) return false;
-        const dist = Math.hypot(p.x - dockPos.x, p.z - dockPos.z);
-        return dist <= 3.25;
+        if (p.z < -3.45) return false;
+        // Must be near this dock slot's approaching side of the compact round ring
+        return Math.abs(p.x - anchorX) <= 2.15;
       });
 
-      // Strict sequential order ("sıra sıra") along the direction of travel:
-      // Left lobe bottom travels right-to-left (smallest X is front of line).
-      // Right lobe bottom travels left-to-right (largest X is front of line).
-      eligible.sort((a, b) => (isLeftSide ? a.x - b.x : b.x - a.x));
+      // Strict sequential order ("sıra sıra") along the round loop's bottom travel direction:
+      // Bottom arc travels right-to-left (smallest X is always the head of the line!).
+      eligible.sort((a, b) => a.x - b.x);
       result[slotIdx] = eligible.map((p) => p.idx);
     }
 
@@ -837,8 +884,9 @@ export class GameScene {
 
     const { totalLen } = sampleInfinityLoopAt(0);
     const slotCount = engine.beltSlots.length;
-    // Keep passengers tightly packed shoulder-to-shoulder (~0.48 units apart)
-    const stepDist = Math.min(0.48, totalLen / Math.max(slotCount, 1));
+    const rowCount = Math.max(1, Math.ceil(slotCount / BELT_LANES));
+    // Pack 3-abreast rows cleanly around the ∞ loop (~0.50 units between rows)
+    const stepDist = totalLen / rowCount;
 
     if (instant || this.beltVisuals.length !== slotCount) {
       this.clearGroup(this.passengerGroup);
@@ -846,13 +894,15 @@ export class GameScene {
       this.managedLanes = [[], [], []];
       this.beltVisuals = [];
 
-      // 1. Build fixed revolving belt slots around the ∞ loop (null = empty gap!)
+      // 1. Build fixed 3-abreast revolving belt slots around the ∞ loop (null = empty gap!)
       for (let i = 0; i < slotCount; i++) {
         const color = engine.beltSlots[i];
-        const baseDistance = i * stepDist;
+        const row = Math.floor(i / BELT_LANES);
+        const lane = i % BELT_LANES;
+        const baseDistance = row * stepDist;
         let mesh: THREE.Group | null = null;
         if (color) {
-          const { pos } = sampleInfinityLoopAt(baseDistance + this.loopScrollDist);
+          const { pos } = sampleInfinityLoopAt(baseDistance + this.loopScrollDist, lane);
           mesh = createPassengerMesh(color);
           // Slight +0.16 Z perspective offset centers tall passenger figures visually on the ∞ track
           mesh.position.set(pos.x, 0.04, pos.z + 0.16);
@@ -861,9 +911,10 @@ export class GameScene {
         this.beltVisuals.push({
           slotIndex: i,
           baseDistance,
+          lane,
           color,
           mesh,
-          phaseOffset: i * 0.45,
+          phaseOffset: row * 0.45 + lane * 0.65,
         });
       }
 
@@ -901,7 +952,7 @@ export class GameScene {
       }
       vis.color = desired;
       if (desired) {
-        const { pos } = sampleInfinityLoopAt(vis.baseDistance + this.loopScrollDist);
+        const { pos } = sampleInfinityLoopAt(vis.baseDistance + this.loopScrollDist, vis.lane);
         const mesh = createPassengerMesh(desired);
         if (vis.entryAnim) {
           mesh.position.set(vis.entryAnim.startX, 0.06, vis.entryAnim.startZ);
@@ -1089,7 +1140,7 @@ export class GameScene {
     // Launch directly from the exact revolving ∞ belt slot where this passenger stood (leaving a visible gap!)
     const vis = this.beltVisuals[beltSlotIndex];
     const startPos = vis
-      ? sampleInfinityLoopAt(vis.baseDistance + this.loopScrollDist).pos
+      ? sampleInfinityLoopAt(vis.baseDistance + this.loopScrollDist, vis.lane).pos
       : { x: -3.1, z: -2.1 };
 
     pMesh.position.set(startPos.x, 0.1, startPos.z);
@@ -1465,15 +1516,18 @@ export class GameScene {
           const factor = Math.min(slideSpeed, 1);
           p.mesh.position.x += dx * factor;
           p.mesh.position.z += dz * factor;
-          const walkBounce = Math.abs(Math.sin(this.elapsedTotal * 18 + p.phaseOffset)) * 0.14;
+          p.mesh.rotation.y = Math.atan2(dx, dz);
+          const walkBounce = Math.abs(Math.sin(this.elapsedTotal * 18 + p.phaseOffset)) * 0.12;
           p.mesh.position.y = 0.06 + walkBounce;
-          p.mesh.rotation.z = Math.sin(this.elapsedTotal * 18 + p.phaseOffset) * 0.1;
+          p.mesh.rotation.z = Math.sin(this.elapsedTotal * 18 + p.phaseOffset) * 0.08;
+          animatePassengerLimbs(p.mesh, this.elapsedTotal * 18 + p.phaseOffset, true);
         } else {
           p.mesh.position.x = p.targetX;
           p.mesh.position.z = p.targetZ;
           p.mesh.position.y =
-            0.06 + Math.abs(Math.sin(this.elapsedTotal * 2.8 + p.phaseOffset)) * 0.035;
+            0.06 + Math.abs(Math.sin(this.elapsedTotal * 2.8 + p.phaseOffset)) * 0.025;
           p.mesh.rotation.z = 0;
+          animatePassengerLimbs(p.mesh, 0, false);
         }
       }
     }
@@ -1485,19 +1539,22 @@ export class GameScene {
         this.feederRefillCooldown = Math.max(0, this.feederRefillCooldown - dt);
       }
       const feederEntries: readonly Vec2[] = [
-        { x: -3.1, z: -5.0 }, // Left road junction
-        { x: 0, z: -4.15 },   // Center road junction
-        { x: 3.1, z: -5.0 },  // Right road junction
+        { x: -1.85, z: -5.45 }, // Left road junction on 4-lane round circle
+        { x: 0, z: -6.2 },      // Center road junction on 4-lane round circle
+        { x: 1.85, z: -5.45 },  // Right road junction on 4-lane round circle
       ];
       let anyRefilled = false;
       let bestGap: { slot: BeltSlotVisual; dist: number } | null = null;
 
       for (const b of this.beltVisuals) {
-        const { pos } = sampleInfinityLoopAt(b.baseDistance + this.loopScrollDist);
+        const { pos, centerPos, tangent } = sampleInfinityLoopAt(
+          b.baseDistance + this.loopScrollDist,
+          b.lane
+        );
 
         if (b.mesh) {
           if (b.entryAnim) {
-            // Clean, subtle step down from the front of the active feeder road onto the revolving ∞ belt
+            // Clean, subtle step down from the front of the active feeder road onto the revolving round belt
             b.entryAnim.elapsed += dt;
             const t = Math.min(b.entryAnim.elapsed / b.entryAnim.duration, 1);
             const ease = 1 - Math.pow(1 - t, 2);
@@ -1506,16 +1563,20 @@ export class GameScene {
             b.mesh.position.x = b.entryAnim.startX + (targetX - b.entryAnim.startX) * ease;
             b.mesh.position.z = b.entryAnim.startZ + (targetZ - b.entryAnim.startZ) * ease;
             b.mesh.position.y = 0.04 + Math.sin(t * Math.PI) * 0.18;
+            b.mesh.rotation.y = Math.atan2(targetX - b.entryAnim.startX, targetZ - b.entryAnim.startZ);
+            animatePassengerLimbs(b.mesh, this.elapsedTotal * 20 + b.phaseOffset, true);
             if (t >= 1) {
               b.entryAnim = undefined;
             }
           } else {
             b.mesh.position.x = pos.x;
-            // Perspective compensation (+0.16 Z) keeps revolving passengers dead-center inside the ∞ track
+            // Perspective compensation (+0.16 Z) keeps running passengers centered on the track
             b.mesh.position.z = pos.z + 0.16;
-            b.mesh.position.y =
-              0.04 + Math.abs(Math.sin(this.elapsedTotal * 12 + b.phaseOffset)) * 0.09;
-            b.mesh.rotation.z = Math.sin(this.elapsedTotal * 12 + b.phaseOffset) * 0.08;
+            b.mesh.rotation.y = Math.atan2(tangent.x, tangent.z);
+            const runPhase = this.elapsedTotal * 16 + b.phaseOffset;
+            b.mesh.position.y = 0.04 + Math.abs(Math.sin(runPhase)) * 0.085;
+            b.mesh.rotation.z = Math.sin(runPhase) * 0.06;
+            animatePassengerLimbs(b.mesh, runPhase, true);
           }
         } else if (
           this.engineRef &&
@@ -1524,8 +1585,8 @@ export class GameScene {
         ) {
           // Find the single empty gap closest to the active feeder mouth (strictly 1 passenger per tick!)
           const entry = feederEntries[this.activeLaneIndex];
-          const d = Math.hypot(pos.x - entry.x, pos.z - entry.z);
-          if (d < 0.72 && (!bestGap || d < bestGap.dist)) {
+          const d = Math.hypot(centerPos.x - entry.x, centerPos.z - entry.z);
+          if (d < 0.78 && (!bestGap || d < bestGap.dist)) {
             bestGap = { slot: b, dist: d };
           }
         }
@@ -1540,7 +1601,7 @@ export class GameScene {
           anyRefilled = true;
           // If the full 4-passenger front row just cleared, give a brief pause so the next row visibly glides forward first
           const rowJustCleared = this.engineRef.laneConsumed[refilled.fromLane] % 4 === 0;
-          this.feederRefillCooldown = rowJustCleared ? 0.24 : 0.13;
+          this.feederRefillCooldown = rowJustCleared ? 0.18 : 0.09;
 
           const startX = frontBeforePop ? frontBeforePop.mesh.position.x : entry.x;
           const startZ = frontBeforePop ? frontBeforePop.mesh.position.z : entry.z;

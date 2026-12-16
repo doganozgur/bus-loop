@@ -108,10 +108,10 @@ export class GameEngine {
       level.passengerSeed ?? level.id * 9973
     );
 
-    // Pack the revolving ∞ belt tightly like a dense crowd, then split remaining incoming passengers 1/3 Left, 1/3 Center, 1/3 Right
+    // Pack the 4-abreast revolving round belt tightly, then split remaining incoming passengers 1/3 Left, 1/3 Center, 1/3 Right
     const beltCap = Math.min(
       LOOP_VISIBLE_SLOTS,
-      Math.max(18, Math.floor(fullQueue.length * 0.66))
+      Math.max(48, Math.floor((fullQueue.length * 0.56) / 4) * 4)
     );
     this.beltSlots = fullQueue.slice(0, beltCap);
     const incoming = fullQueue.slice(beltCap);

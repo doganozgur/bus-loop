@@ -249,14 +249,16 @@ export function createVehicleMesh(
     metalness: 0.3,
   });
   const headlightMat = new THREE.MeshStandardMaterial({
-    color: 0xfef9c3,
-    emissive: 0xfde047,
-    emissiveIntensity: 0.75,
+    color: 0xf8fafc,
+    emissive: 0xfef3c7,
+    emissiveIntensity: 0.18,
+    roughness: 0.25,
   });
   const taillightMat = new THREE.MeshStandardMaterial({
-    color: 0xfca5a5,
-    emissive: 0xef4444,
-    emissiveIntensity: 0.55,
+    color: 0xb91c1c,
+    emissive: 0x991b1b,
+    emissiveIntensity: 0.15,
+    roughness: 0.35,
   });
 
   const bodyHeight = size === 'bus' ? 0.56 : size === 'van' ? 0.49 : 0.38;
@@ -353,16 +355,16 @@ export function createVehicleMesh(
   mysteryHolder.add(mysteryPlane);
   bodyGroup.add(mysteryHolder);
 
-  // Glowing Headlights (+X) & Taillights (-X)
+  // Subtle Headlights (+X) & compact red Taillights (-X)
   for (const side of [-1, 1]) {
-    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 8), headlightMat);
-    hl.scale.set(0.6, 0.85, 1.15);
-    hl.position.set(length / 2 - 0.01, 0.25, side * (width * 0.31));
+    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.048, 10, 8), headlightMat);
+    hl.scale.set(0.55, 0.85, 1.1);
+    hl.position.set(length / 2 - 0.01, 0.24, side * (width * 0.31));
     hl.userData = { vehicleId: id, isLight: true };
     bodyGroup.add(hl);
 
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.08, 0.12), taillightMat);
-    tl.position.set(-length / 2 - 0.01, 0.24, side * (width * 0.32));
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.052, 0.08), taillightMat);
+    tl.position.set(-length / 2 - 0.008, 0.23, side * (width * 0.31));
     tl.userData = { vehicleId: id, isLight: true };
     bodyGroup.add(tl);
   }
@@ -448,25 +450,107 @@ export function updateVehicleAppearance(
   });
 }
 
+// Shared reusable geometries for lightweight 60 FPS big-head chibi crowd rendering
+let passShadowGeom: THREE.PlaneGeometry | null = null;
+let passTorsoGeom: THREE.CapsuleGeometry | null = null;
+let passHeadGeom: THREE.SphereGeometry | null = null;
+let passArmGeom: THREE.CapsuleGeometry | null = null;
+let passLegGeom: THREE.CapsuleGeometry | null = null;
+const passColorMatCache = new Map<GameColor, { body: THREE.MeshStandardMaterial; limb: THREE.MeshStandardMaterial }>();
+
+function getPassengerMaterials(color: GameColor) {
+  let entry = passColorMatCache.get(color);
+  if (!entry) {
+    const palette = COLOR_PALETTE[color];
+    // Glossy, saturated toy-like monochrome material for cohesive "color mass" psychology
+    const body = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(palette.hex),
+      roughness: 0.28,
+      metalness: 0.04,
+    });
+    const limb = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(palette.hex).lerp(new THREE.Color(palette.accentHex), 0.25),
+      roughness: 0.36,
+      metalness: 0.02,
+    });
+    entry = { body, limb };
+    passColorMatCache.set(color, entry);
+  }
+  return entry;
+}
+
 /**
- * Creates a cute stylized cartoon passenger figure with soft shadow and colored cap.
+ * Animates a big-head chibi passenger's stubby legs, arms, and energetic forward jog!
+ */
+export function animatePassengerLimbs(
+  group: THREE.Group,
+  phase: number,
+  isRunning: boolean
+): void {
+  const { leftArm, rightArm, leftLeg, rightLeg, upperBody } = group.userData as {
+    leftArm?: THREE.Object3D;
+    rightArm?: THREE.Object3D;
+    leftLeg?: THREE.Object3D;
+    rightLeg?: THREE.Object3D;
+    upperBody?: THREE.Object3D;
+  };
+  if (!leftArm || !rightArm || !leftLeg || !rightLeg) return;
+
+  if (isRunning) {
+    const s = Math.sin(phase);
+    const c = Math.cos(phase);
+    leftLeg.rotation.x = s * 1.1;
+    leftLeg.position.z = s * 0.085;
+    leftLeg.position.y = 0.15 + Math.max(0, c) * 0.045;
+
+    rightLeg.rotation.x = -s * 1.1;
+    rightLeg.position.z = -s * 0.085;
+    rightLeg.position.y = 0.15 + Math.max(0, -c) * 0.045;
+
+    leftArm.rotation.x = -s * 0.95;
+    rightArm.rotation.x = s * 0.95;
+
+    if (upperBody) {
+      upperBody.rotation.x = 0.14;
+      upperBody.rotation.y = s * 0.12;
+    }
+  } else {
+    leftLeg.rotation.x = 0;
+    leftLeg.position.z = 0;
+    leftLeg.position.y = 0.15;
+    rightLeg.rotation.x = 0;
+    rightLeg.position.z = 0;
+    rightLeg.position.y = 0.15;
+    leftArm.rotation.x = 0;
+    rightArm.rotation.x = 0;
+    if (upperBody) {
+      upperBody.rotation.x = 0;
+      upperBody.rotation.y = 0;
+    }
+  }
+}
+
+/**
+ * Creates a glossy, monochrome big-head ("chibi") passenger figure packed tightly
+ * so adjacent same-color passengers merge visually into a juicy, tactile mass of color
+ * (delivering strong mass-reduction satisfaction as vehicles board them!).
  */
 export function createPassengerMesh(color: GameColor): THREE.Group {
+  if (!passShadowGeom) {
+    passShadowGeom = new THREE.PlaneGeometry(0.4, 0.4);
+    passTorsoGeom = new THREE.CapsuleGeometry(0.115, 0.11, 5, 10);
+    // Big glossy round chibi head (diameter ~0.38 so neighbors kiss shoulder-to-shoulder!)
+    passHeadGeom = new THREE.SphereGeometry(0.19, 14, 12);
+    passArmGeom = new THREE.CapsuleGeometry(0.042, 0.085, 4, 6);
+    passLegGeom = new THREE.CapsuleGeometry(0.046, 0.095, 4, 6);
+  }
+
   const group = new THREE.Group();
-  const palette = COLOR_PALETTE[color];
+  const { body: bodyMat, limb: limbMat } = getPassengerMaterials(color);
 
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(palette.hex),
-    roughness: 0.35,
-  });
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: 0xfde68a,
-    roughness: 0.5,
-  });
-
-  // Soft shadow disc
+  // Soft contact shadow
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.46, 0.46),
+    passShadowGeom,
     new THREE.MeshBasicMaterial({
       map: getContactShadowTexture(),
       transparent: true,
@@ -477,25 +561,64 @@ export function createPassengerMesh(color: GameColor): THREE.Group {
   shadow.position.y = 0.01;
   group.add(shadow);
 
-  // Cute rounded capsule-like torso
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.16, 6, 10), bodyMat);
-  torso.position.y = 0.22;
+  // Cute chunky same-color running legs
+  const leftLegPivot = new THREE.Group();
+  leftLegPivot.position.set(-0.062, 0.15, 0);
+  const leftLegMesh = new THREE.Mesh(passLegGeom!, limbMat);
+  leftLegMesh.position.y = -0.065;
+  leftLegMesh.castShadow = true;
+  leftLegPivot.add(leftLegMesh);
+  group.add(leftLegPivot);
+
+  const rightLegPivot = new THREE.Group();
+  rightLegPivot.position.set(0.062, 0.15, 0);
+  const rightLegMesh = new THREE.Mesh(passLegGeom!, limbMat);
+  rightLegMesh.position.y = -0.065;
+  rightLegMesh.castShadow = true;
+  rightLegPivot.add(rightLegMesh);
+  group.add(rightLegPivot);
+
+  // Upper body subgroup (torso + stubby arms + giant glossy head)
+  const upperBody = new THREE.Group();
+  upperBody.position.y = 0.15;
+  group.add(upperBody);
+
+  const torso = new THREE.Mesh(passTorsoGeom!, bodyMat);
+  torso.position.y = 0.1;
   torso.castShadow = true;
-  group.add(torso);
+  upperBody.add(torso);
 
-  // Head
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), skinMat);
-  head.position.y = 0.48;
+  const leftArmPivot = new THREE.Group();
+  leftArmPivot.position.set(-0.135, 0.16, 0);
+  const leftArmMesh = new THREE.Mesh(passArmGeom!, limbMat);
+  leftArmMesh.position.y = -0.055;
+  leftArmMesh.rotation.z = 0.25;
+  leftArmMesh.castShadow = true;
+  leftArmPivot.add(leftArmMesh);
+  upperBody.add(leftArmPivot);
+
+  const rightArmPivot = new THREE.Group();
+  rightArmPivot.position.set(0.135, 0.16, 0);
+  const rightArmMesh = new THREE.Mesh(passArmGeom!, limbMat);
+  rightArmMesh.position.y = -0.055;
+  rightArmMesh.rotation.z = -0.25;
+  rightArmMesh.castShadow = true;
+  rightArmPivot.add(rightArmMesh);
+  upperBody.add(rightArmPivot);
+
+  // Giant glossy monochrome head (creates the iconic bubbly Bus Fever Party mass look!)
+  const head = new THREE.Mesh(passHeadGeom!, bodyMat);
+  head.position.y = 0.33;
   head.castShadow = true;
-  group.add(head);
+  upperBody.add(head);
 
-  // Bright color-matched cap
-  const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.158, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58),
-    bodyMat
-  );
-  cap.position.y = 0.5;
-  group.add(cap);
+  group.userData = {
+    leftArm: leftArmPivot,
+    rightArm: rightArmPivot,
+    leftLeg: leftLegPivot,
+    rightLeg: rightLegPivot,
+    upperBody,
+  };
 
   return group;
 }
