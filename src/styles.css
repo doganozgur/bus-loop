@@ -164,87 +164,87 @@ body,
 /* Bottom Booster Bar */
 .booster-bar {
   position: absolute;
-  bottom: max(var(--safe-bottom), 16px);
+  bottom: max(var(--safe-bottom), 10px);
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: flex-end;
-  gap: 14px;
+  gap: 10px;
   z-index: 10;
 }
 
 .booster-btn {
   position: relative;
-  width: 96px;
-  height: 76px;
-  border-radius: 20px;
-  border: 3px solid #ffffff;
+  width: 74px;
+  height: 52px;
+  border-radius: 15px;
+  border: 2.5px solid #ffffff;
   color: #ffffff;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 2px;
   cursor: pointer;
   transition: transform 0.1s ease, filter 0.15s ease;
   font-weight: 900;
-  font-size: 13px;
+  font-size: 11px;
   text-shadow: 0 2px 3px rgba(0, 0, 0, 0.35);
 }
 
 .booster-btn:active:not(:disabled) {
-  transform: translateY(3px);
+  transform: translateY(2px);
 }
 
 .booster-btn.vip {
   background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
-  box-shadow: 0 5px 0 #92400e, 0 10px 20px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 4px 0 #92400e, 0 8px 16px rgba(0, 0, 0, 0.25);
 }
 
 .booster-btn.vip.active {
   transform: scale(1.06);
-  box-shadow: 0 0 0 4px #fef08a, 0 5px 0 #92400e;
+  box-shadow: 0 0 0 3px #fef08a, 0 4px 0 #92400e;
 }
 
 .booster-btn.arrange {
   background: linear-gradient(180deg, #38bdf8 0%, #2563eb 100%);
-  box-shadow: 0 5px 0 #1e40af, 0 10px 20px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 4px 0 #1e40af, 0 8px 16px rgba(0, 0, 0, 0.25);
 }
 
 .booster-btn.jumble {
   background: linear-gradient(180deg, #ec4899 0%, #9333ea 100%);
-  box-shadow: 0 5px 0 #6b21a8, 0 10px 20px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 4px 0 #6b21a8, 0 8px 16px rgba(0, 0, 0, 0.25);
 }
 
 .booster-btn.locked {
   background: linear-gradient(180deg, #64748b 0%, #475569 100%);
-  box-shadow: 0 5px 0 #334155, 0 8px 16px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 4px 0 #334155, 0 6px 14px rgba(0, 0, 0, 0.2);
   opacity: 0.92;
   cursor: not-allowed;
 }
 
 .booster-badge {
   position: absolute;
-  top: -9px;
-  right: -7px;
-  min-width: 28px;
-  height: 28px;
-  padding: 0 6px;
+  top: -7px;
+  right: -6px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
   border-radius: 999px;
   background: #ef4444;
-  border: 2.5px solid #ffffff;
+  border: 2px solid #ffffff;
   color: #ffffff;
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 900;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
 }
 
 .booster-badge.ad {
   background: #16a34a;
-  font-size: 11px;
+  font-size: 10px;
 }
 
 /* Modal Backdrop & Cards */

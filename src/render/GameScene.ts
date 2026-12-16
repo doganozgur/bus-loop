@@ -1152,7 +1152,7 @@ export class GameScene {
       start: new THREE.Vector3(startPos.x, 0.06, startPos.z + 0.16),
       end: new THREE.Vector3(dockPos.x, 0.06, dockPos.z),
       elapsed: 0,
-      duration: 0.18,
+      duration: 0.24,
       onDone: () => {
         this.fxGroup.remove(pMesh);
         this.spawnSparks(dockPos.x, 0.85, dockPos.z, COLOR_PALETTE[color].hex, 5);
@@ -1505,7 +1505,7 @@ export class GameScene {
   }
 
   private updatePassengers(dt: number): void {
-    const slideSpeed = 12 * dt;
+    const slideSpeed = 8.5 * dt;
     // 1. Top 3 feeder lines smoothly glide downward as passengers feed into the ∞ loop
     for (const lane of this.managedLanes) {
       for (const p of lane) {
@@ -1518,7 +1518,7 @@ export class GameScene {
           p.mesh.position.x += dx * factor;
           p.mesh.position.z += dz * factor;
           p.mesh.rotation.y = Math.atan2(dx, dz);
-          const runPhase = this.elapsedTotal * 22 + p.phaseOffset;
+          const runPhase = this.elapsedTotal * 15 + p.phaseOffset;
           const runBob = Math.abs(Math.sin(runPhase)) * 0.02;
           p.mesh.position.y = 0.05 + runBob;
           p.mesh.rotation.z = Math.sin(runPhase) * 0.025;
@@ -1535,7 +1535,7 @@ export class GameScene {
 
     // 2. Revolving ∞ belt slots move continuously; empty gaps refill ONE BY ONE (left-to-right) when passing under the active top feeder road!
     if (this.beltVisuals.length > 0) {
-      this.loopScrollDist += dt * 2.35;
+      this.loopScrollDist += dt * 1.65;
       if (this.feederRefillCooldown > 0) {
         this.feederRefillCooldown = Math.max(0, this.feederRefillCooldown - dt);
       }
@@ -1561,7 +1561,7 @@ export class GameScene {
             const ease = 1 - Math.pow(1 - t, 2);
             const targetX = pos.x;
             const targetZ = pos.z + 0.16;
-            const runPhase = this.elapsedTotal * 24 + b.phaseOffset;
+            const runPhase = this.elapsedTotal * 16 + b.phaseOffset;
             b.mesh.position.x = b.entryAnim.startX + (targetX - b.entryAnim.startX) * ease;
             b.mesh.position.z = b.entryAnim.startZ + (targetZ - b.entryAnim.startZ) * ease;
             b.mesh.position.y = 0.04 + Math.abs(Math.sin(runPhase)) * 0.018;
@@ -1576,7 +1576,7 @@ export class GameScene {
             // Perspective compensation (+0.16 Z) keeps running passengers centered on the track
             b.mesh.position.z = pos.z + 0.16;
             b.mesh.rotation.y = Math.atan2(tangent.x, tangent.z);
-            const runPhase = this.elapsedTotal * 22 + b.phaseOffset;
+            const runPhase = this.elapsedTotal * 15 + b.phaseOffset;
             b.mesh.position.y = 0.04 + Math.abs(Math.sin(runPhase)) * 0.018;
             b.mesh.rotation.z = Math.sin(runPhase) * 0.025;
             animatePassengerLimbs(b.mesh, runPhase, true);
@@ -1604,7 +1604,7 @@ export class GameScene {
           anyRefilled = true;
           // If the full 4-passenger front row just cleared, give a brief pause so the next row visibly glides forward first
           const rowJustCleared = this.engineRef.laneConsumed[refilled.fromLane] % 4 === 0;
-          this.feederRefillCooldown = rowJustCleared ? 0.18 : 0.09;
+          this.feederRefillCooldown = rowJustCleared ? 0.24 : 0.12;
 
           const startX = frontBeforePop ? frontBeforePop.mesh.position.x : entry.x;
           const startZ = frontBeforePop ? frontBeforePop.mesh.position.z : entry.z;
@@ -1612,7 +1612,7 @@ export class GameScene {
             startX,
             startZ,
             elapsed: 0,
-            duration: 0.18,
+            duration: 0.25,
           };
         }
       }
@@ -1778,7 +1778,7 @@ export class GameScene {
       h.elapsed += dt;
       const t = Math.min(h.elapsed / h.duration, 1);
       h.mesh.position.lerpVectors(h.start, h.end, t);
-      const runPhase = this.elapsedTotal * 28 + i * 1.3;
+      const runPhase = this.elapsedTotal * 19 + i * 1.3;
       h.mesh.position.y = 0.05 + Math.abs(Math.sin(runPhase)) * 0.02;
       h.mesh.rotation.y = Math.atan2(h.end.x - h.start.x, h.end.z - h.start.z);
       h.mesh.rotation.z = Math.sin(runPhase) * 0.03;

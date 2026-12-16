@@ -541,13 +541,13 @@ export const App: React.FC = () => {
               ) : null}
 
               {!unlocked ? (
-                <Lock size={22} />
+                <Lock size={17} />
               ) : type === 'vip' ? (
-                <Crown size={24} />
+                <Crown size={18} />
               ) : type === 'arrange' ? (
-                <ArrowDownUp size={24} />
+                <ArrowDownUp size={18} />
               ) : (
-                <Shuffle size={24} />
+                <Shuffle size={18} />
               )}
 
               <span>

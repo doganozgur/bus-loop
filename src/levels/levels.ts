@@ -43,12 +43,12 @@ export function fitsSafeViewportBounds(
     [x - ux - vx, z - uz - vz],
   ];
 
-  const minZ = 1.2 + margin;
-  const maxZ = 8.9 - margin;
+  const minZ = 1.15 + margin;
+  const maxZ = 9.55 - margin;
   for (const [cx, cz] of corners) {
     if (cz < minZ || cz > maxZ) return false;
-    const tZ = Math.max(0, Math.min(1, (cz - 1.2) / (8.9 - 1.2)));
-    const maxX = 4.95 - tZ * 0.45 - margin;
+    const tZ = Math.max(0, Math.min(1, (cz - 1.15) / (9.55 - 1.15)));
+    const maxX = 5.45 - tZ * 0.35 - margin;
     if (Math.abs(cx) > maxX) return false;
   }
   return true;

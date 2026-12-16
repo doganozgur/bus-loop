@@ -54,14 +54,14 @@ export const VEHICLE_SPECS: Record<VehicleSize, VehicleDimensions> = {
 export function getVehicleScaleForCount(vehicleCount: number): number {
   const minCount = 24;
   const maxCount = 70;
-  const maxScale = 1.34;
-  const minScale = 0.84;
+  const maxScale = 1.7;
+  const minScale = 0.88;
 
   if (vehicleCount <= minCount) return maxScale;
   if (vehicleCount >= maxCount) return minScale;
 
   const t = (vehicleCount - minCount) / (maxCount - minCount);
-  return Number((minScale + (maxScale - minScale) * Math.pow(1 - t, 1.1)).toFixed(3));
+  return Number((minScale + (maxScale - minScale) * Math.pow(1 - t, 1.75)).toFixed(3));
 }
 
 export function getScaledVehicleSpecs(
