@@ -28,8 +28,8 @@ export const BUS_PARK_THEME: GameTheme = {
   dockAsphaltColor: 0x4c5666,
   loopPathColor: 0xeef2f6,
   loopBorderColor: 0xcbd5e1,
-  vipSlotColor: 0xf59e0b,
-  standardSlotColor: 0xf8fafc,
-  lockedSlotColor: 0x22c55e,
+  vipSlotColor: 0xb5914a,
+  standardSlotColor: 0x94a3b8,
+  lockedSlotColor: 0x5a9e74,
   exhaustColor: 0xffffff,
 };

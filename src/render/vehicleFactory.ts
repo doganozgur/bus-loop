@@ -3,6 +3,15 @@ import { COLOR_PALETTE, GameColor, VEHICLE_SPECS, VehicleSize } from '../engine/
 
 const arrowTextureCache = new Map<string, THREE.CanvasTexture>();
 let contactShadowTexture: THREE.CanvasTexture | null = null;
+let sharedShadowMat: THREE.MeshBasicMaterial | null = null;
+let sharedWheelMat: THREE.MeshStandardMaterial | null = null;
+let sharedHubMat: THREE.MeshStandardMaterial | null = null;
+let sharedHeadlightMat: THREE.MeshStandardMaterial | null = null;
+let sharedTaillightMat: THREE.MeshStandardMaterial | null = null;
+let sharedWheelGeom: THREE.CylinderGeometry | null = null;
+let sharedHubGeom: THREE.CylinderGeometry | null = null;
+let sharedHeadlightGeom: THREE.SphereGeometry | null = null;
+let sharedTaillightGeom: THREE.BoxGeometry | null = null;
 
 function getContactShadowTexture(): THREE.CanvasTexture {
   if (contactShadowTexture) return contactShadowTexture;
@@ -18,6 +27,52 @@ function getContactShadowTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, 128, 128);
   contactShadowTexture = new THREE.CanvasTexture(canvas);
   return contactShadowTexture;
+}
+
+function getSharedShadowMaterial(): THREE.MeshBasicMaterial {
+  if (!sharedShadowMat) {
+    sharedShadowMat = new THREE.MeshBasicMaterial({
+      map: getContactShadowTexture(),
+      transparent: true,
+      depthWrite: false,
+    });
+  }
+  return sharedShadowMat;
+}
+
+function getSharedVehicleParts() {
+  if (!sharedWheelMat) {
+    sharedWheelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+    sharedHubMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3, metalness: 0.3 });
+    sharedHeadlightMat = new THREE.MeshStandardMaterial({
+      color: 0xe6d799,
+      emissive: 0xd4be6a,
+      emissiveIntensity: 0.08,
+      roughness: 0.35,
+    });
+    sharedTaillightMat = new THREE.MeshStandardMaterial({
+      color: 0xb91c1c,
+      emissive: 0x991b1b,
+      emissiveIntensity: 0.15,
+      roughness: 0.35,
+    });
+    sharedWheelGeom = new THREE.CylinderGeometry(0.105, 0.105, 0.09, 10);
+    sharedWheelGeom.rotateX(Math.PI / 2);
+    sharedHubGeom = new THREE.CylinderGeometry(0.052, 0.052, 0.102, 8);
+    sharedHubGeom.rotateX(Math.PI / 2);
+    sharedHeadlightGeom = new THREE.SphereGeometry(0.032, 8, 6);
+    sharedTaillightGeom = new THREE.BoxGeometry(0.032, 0.052, 0.08);
+  }
+  return {
+    wheelMat: sharedWheelMat,
+    hubMat: sharedHubMat!,
+    headlightMat: sharedHeadlightMat!,
+    taillightMat: sharedTaillightMat!,
+    wheelGeom: sharedWheelGeom!,
+    hubGeom: sharedHubGeom!,
+    headlightGeom: sharedHeadlightGeom!,
+    taillightGeom: sharedTaillightGeom!,
+  };
 }
 
 /**
@@ -224,14 +279,10 @@ export function createVehicleMesh(
   scaleGroup.userData = { vehicleId: id };
   root.add(scaleGroup);
 
-  // Soft contact shadow directly on the asphalt/concrete
+  // Soft contact shadow directly on the asphalt/concrete (shared material)
   const shadowPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(baseLength * 1.24, baseWidth * 1.38),
-    new THREE.MeshBasicMaterial({
-      map: getContactShadowTexture(),
-      transparent: true,
-      depthWrite: false,
-    })
+    getSharedShadowMaterial()
   );
   shadowPlane.rotation.x = -Math.PI / 2;
   shadowPlane.position.y = 0.015;
@@ -264,27 +315,16 @@ export function createVehicleMesh(
     transparent: true,
     opacity: 0.88,
   });
-  const wheelMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    roughness: 0.85,
-  });
-  const hubMat = new THREE.MeshStandardMaterial({
-    color: 0xe2e8f0,
-    roughness: 0.3,
-    metalness: 0.3,
-  });
-  const headlightMat = new THREE.MeshStandardMaterial({
-    color: 0xe6d799,
-    emissive: 0xd4be6a,
-    emissiveIntensity: 0.08,
-    roughness: 0.35,
-  });
-  const taillightMat = new THREE.MeshStandardMaterial({
-    color: 0xb91c1c,
-    emissive: 0x991b1b,
-    emissiveIntensity: 0.15,
-    roughness: 0.35,
-  });
+  const {
+    wheelMat,
+    hubMat,
+    headlightMat,
+    taillightMat,
+    wheelGeom,
+    hubGeom,
+    headlightGeom,
+    taillightGeom,
+  } = getSharedVehicleParts();
 
   const bodyHeight = size === 'bus' ? 0.56 : size === 'van' ? 0.49 : 0.38;
 
@@ -382,24 +422,19 @@ export function createVehicleMesh(
 
   // Subtle Headlights (+X) & compact red Taillights (-X)
   for (const side of [-1, 1]) {
-    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), headlightMat);
+    const hl = new THREE.Mesh(headlightGeom, headlightMat);
     hl.scale.set(0.5, 0.78, 0.95);
     hl.position.set(baseLength / 2 - 0.01, 0.24, side * (baseWidth * 0.31));
     hl.userData = { vehicleId: id, isLight: true };
     bodyGroup.add(hl);
 
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.052, 0.08), taillightMat);
+    const tl = new THREE.Mesh(taillightGeom, taillightMat);
     tl.position.set(-baseLength / 2 - 0.008, 0.23, side * (baseWidth * 0.31));
     tl.userData = { vehicleId: id, isLight: true };
     bodyGroup.add(tl);
   }
 
-  // Wheels + shiny hubcaps
-  const wheelGeom = new THREE.CylinderGeometry(0.105, 0.105, 0.09, 14);
-  wheelGeom.rotateX(Math.PI / 2);
-  const hubGeom = new THREE.CylinderGeometry(0.052, 0.052, 0.102, 10);
-  hubGeom.rotateX(Math.PI / 2);
-
+  // Wheels + shiny hubcaps (shared geometry & materials; chassis casts shadow)
   const wheelOffsetsX =
     size === 'bus'
       ? [-baseLength * 0.34, 0, baseLength * 0.34]
@@ -409,7 +444,6 @@ export function createVehicleMesh(
     for (const side of [-1, 1]) {
       const wheel = new THREE.Mesh(wheelGeom, wheelMat);
       wheel.position.set(wx, 0.13, side * (baseWidth / 2 - 0.02));
-      wheel.castShadow = true;
       bodyGroup.add(wheel);
 
       const hub = new THREE.Mesh(hubGeom, hubMat);
@@ -569,25 +603,18 @@ export function animatePassengerLimbs(
 export function createPassengerMesh(color: GameColor): THREE.Group {
   if (!passShadowGeom) {
     passShadowGeom = new THREE.PlaneGeometry(0.4, 0.4);
-    passTorsoGeom = new THREE.CapsuleGeometry(0.115, 0.11, 5, 10);
+    passTorsoGeom = new THREE.CapsuleGeometry(0.115, 0.11, 3, 7);
     // Big glossy round chibi head (diameter ~0.38 so neighbors kiss shoulder-to-shoulder!)
-    passHeadGeom = new THREE.SphereGeometry(0.19, 14, 12);
-    passArmGeom = new THREE.CapsuleGeometry(0.042, 0.085, 4, 6);
-    passLegGeom = new THREE.CapsuleGeometry(0.046, 0.095, 4, 6);
+    passHeadGeom = new THREE.SphereGeometry(0.19, 10, 8);
+    passArmGeom = new THREE.CapsuleGeometry(0.042, 0.085, 2, 5);
+    passLegGeom = new THREE.CapsuleGeometry(0.046, 0.095, 2, 5);
   }
 
   const group = new THREE.Group();
   const { body: bodyMat, limb: limbMat } = getPassengerMaterials(color);
 
-  // Soft contact shadow
-  const shadow = new THREE.Mesh(
-    passShadowGeom,
-    new THREE.MeshBasicMaterial({
-      map: getContactShadowTexture(),
-      transparent: true,
-      depthWrite: false,
-    })
-  );
+  // Soft contact shadow (shared material; avoids expensive real-time shadow-map casting on 200+ passengers!)
+  const shadow = new THREE.Mesh(passShadowGeom, getSharedShadowMaterial());
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.01;
   group.add(shadow);
@@ -597,7 +624,6 @@ export function createPassengerMesh(color: GameColor): THREE.Group {
   leftLegPivot.position.set(-0.062, 0.15, 0);
   const leftLegMesh = new THREE.Mesh(passLegGeom!, limbMat);
   leftLegMesh.position.y = -0.065;
-  leftLegMesh.castShadow = true;
   leftLegPivot.add(leftLegMesh);
   group.add(leftLegPivot);
 
@@ -605,7 +631,6 @@ export function createPassengerMesh(color: GameColor): THREE.Group {
   rightLegPivot.position.set(0.062, 0.15, 0);
   const rightLegMesh = new THREE.Mesh(passLegGeom!, limbMat);
   rightLegMesh.position.y = -0.065;
-  rightLegMesh.castShadow = true;
   rightLegPivot.add(rightLegMesh);
   group.add(rightLegPivot);
 
@@ -616,7 +641,6 @@ export function createPassengerMesh(color: GameColor): THREE.Group {
 
   const torso = new THREE.Mesh(passTorsoGeom!, bodyMat);
   torso.position.y = 0.1;
-  torso.castShadow = true;
   upperBody.add(torso);
 
   const leftArmPivot = new THREE.Group();
@@ -624,7 +648,6 @@ export function createPassengerMesh(color: GameColor): THREE.Group {
   const leftArmMesh = new THREE.Mesh(passArmGeom!, limbMat);
   leftArmMesh.position.y = -0.055;
   leftArmMesh.rotation.z = 0.25;
-  leftArmMesh.castShadow = true;
   leftArmPivot.add(leftArmMesh);
   upperBody.add(leftArmPivot);
 
@@ -633,14 +656,12 @@ export function createPassengerMesh(color: GameColor): THREE.Group {
   const rightArmMesh = new THREE.Mesh(passArmGeom!, limbMat);
   rightArmMesh.position.y = -0.055;
   rightArmMesh.rotation.z = -0.25;
-  rightArmMesh.castShadow = true;
   rightArmPivot.add(rightArmMesh);
   upperBody.add(rightArmPivot);
 
   // Giant glossy monochrome head (creates the iconic bubbly Bus Fever Party mass look!)
   const head = new THREE.Mesh(passHeadGeom!, bodyMat);
   head.position.y = 0.33;
-  head.castShadow = true;
   upperBody.add(head);
 
   group.scale.setScalar(1.3);

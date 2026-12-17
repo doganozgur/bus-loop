@@ -569,7 +569,7 @@ export const FEEDER_COL_SPACING = 0.43;
 export const FEEDER_ROW_SPACING = 0.44;
 
 /** Max visible rows per side feeder road (fills past screen edge while keeping 60 FPS on mobile). */
-export const FEEDER_MAX_VISIBLE_ROWS = 20;
+export const FEEDER_MAX_VISIBLE_ROWS = 12;
 
 /** Number of parallel running passenger lanes (4 abreast) around the oval. */
 export const BELT_LANES = 4;
