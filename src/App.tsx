@@ -16,9 +16,15 @@ import {
 import { soundService } from './audio/soundService';
 import { GameEngine } from './engine/gameEngine';
 import {
+  LOOP_PATH_VARIANT_IDS,
+  LOOP_PATH_VARIANTS,
+  resolveLoopPathVariant,
+} from './engine/passengerLoop';
+import {
   BOOSTER_UNLOCK_LEVELS,
   BoosterType,
   GamePhase,
+  LoopVariantPreference,
 } from './engine/types';
 import { getLevelById, getTargetPassengersForLevel, MAX_LEVEL } from './levels/levels';
 import { GameScene } from './render/GameScene';
@@ -165,7 +171,11 @@ export const App: React.FC = () => {
         engine.reset(level);
       }
       if (scene && engine) {
-        scene.loadLevel(engine);
+        const resolvedVariant = resolveLoopPathVariant(
+          level.id,
+          progressRef.current.loopVariant
+        );
+        scene.loadLevel(engine, resolvedVariant);
       }
 
       setModal(null);
@@ -282,7 +292,10 @@ export const App: React.FC = () => {
 
     sceneRef.current = scene;
     scene.setColorblindMode(progressRef.current.colorblindMode, engine);
-    scene.loadLevel(engine);
+    scene.loadLevel(
+      engine,
+      resolveLoopPathVariant(initialLevel.id, progressRef.current.loopVariant)
+    );
     setQueueCount(engine.passengerQueue.length);
     setWaveInfo({ current: engine.waveIndex + 1, total: engine.totalWaves });
     setPhase(engine.phase);
@@ -604,6 +617,30 @@ export const App: React.FC = () => {
                 >
                   {progress.colorblindMode ? 'ON' : 'OFF'}
                 </button>
+              </div>
+
+              <div className="setting-row">
+                <span>{t('settings.loopVariant')}</span>
+                <select
+                  className="lang-select"
+                  value={progress.loopVariant}
+                  onChange={(e) => {
+                    const nextPref = e.target.value as LoopVariantPreference;
+                    persistProgress((p) => ({ ...p, loopVariant: nextPref }));
+                    const eng = engineRef.current;
+                    const sc = sceneRef.current;
+                    if (sc && eng) {
+                      sc.setLoopVariant(resolveLoopPathVariant(eng.level.id, nextPref), eng);
+                    }
+                  }}
+                >
+                  {LOOP_PATH_VARIANT_IDS.map((vid) => (
+                    <option key={vid} value={vid}>
+                      {t(LOOP_PATH_VARIANTS[vid].labelKey)}
+                    </option>
+                  ))}
+                  <option value="auto">{t('loopVariant.auto')}</option>
+                </select>
               </div>
 
               <div className="setting-row">

@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { checkTwoVehiclesOverlap, checkVehicleEscape } from '../src/engine/collision';
 import { GameEngine } from '../src/engine/gameEngine';
 import {
+  BELT_LANES,
+  getLoopPathVariant,
+  LOOP_PATH_VARIANT_IDS,
+  resolveLoopPathVariant,
+  sampleInfinityLoopAt,
   sampleInfinityQueuePositions,
+  sampleLoopVariantTrack,
   sampleTopFeederPositions,
 } from '../src/engine/passengerLoop';
 import { verifyLevelSolvable } from '../src/engine/solver';
@@ -352,5 +358,52 @@ describe('Bus Loop Rush Core Engine', () => {
         `Level ${id} failed solver (remaining vehicles: ${report.remainingVehicles}, passengers: ${report.remainingPassengers})`
       ).toBe(true);
     }
+  });
+
+  it('supports multiple passenger loop path variants with clean bounds, feeders, and resolution', () => {
+    expect(LOOP_PATH_VARIANT_IDS.length).toBeGreaterThanOrEqual(3);
+    expect(LOOP_PATH_VARIANT_IDS[0]).toBe('oval');
+
+    for (const vid of LOOP_PATH_VARIANT_IDS) {
+      const variant = getLoopPathVariant(vid);
+      const track = sampleLoopVariantTrack(vid);
+      expect(track.length).toBe(variant.trackSamples);
+
+      // Every point on the track stays safely above the dock curb and below the top trees
+      for (const pt of track) {
+        expect(pt.z, `Variant ${vid} dips too close to dock`).toBeLessThanOrEqual(-3.1);
+        expect(pt.z, `Variant ${vid} extends too far north`).toBeGreaterThanOrEqual(-6.6);
+      }
+
+      // All 4 parallel lanes sample cleanly with unit tangents, and bottom points pass boardingMinZ
+      let hasEligibleBottomRow = false;
+      for (let lane = 0; lane < BELT_LANES; lane++) {
+        const s = sampleInfinityLoopAt(2.5, lane, vid);
+        expect(s.totalLen).toBeGreaterThan(10);
+        expect(Math.hypot(s.tangent.x, s.tangent.z)).toBeCloseTo(1, 3);
+      }
+      for (let step = 0; step < 32; step++) {
+        const { centerPos } = sampleInfinityLoopAt((step / 32) * 18, 3, vid);
+        if (centerPos.z >= variant.boardingMinZ) {
+          hasEligibleBottomRow = true;
+          break;
+        }
+      }
+      expect(hasEligibleBottomRow, `Variant ${vid} has no eligible bottom boarding zone`).toBe(true);
+
+      // Side feeders connect cleanly and keep non-overlapping spacing
+      const leftPts = sampleTopFeederPositions(0, 12, undefined, 0, vid);
+      const rightPts = sampleTopFeederPositions(2, 12, undefined, 0, vid);
+      expect(leftPts.length).toBe(12);
+      expect(rightPts.length).toBe(12);
+
+      // Explicit preference always returns that variant
+      expect(resolveLoopPathVariant(1, vid)).toBe(vid);
+      expect(resolveLoopPathVariant(42, vid)).toBe(vid);
+    }
+
+    // Auto preference cycles through all registered variants per level
+    const autoCycle = LOOP_PATH_VARIANT_IDS.map((_, i) => resolveLoopPathVariant(i + 1, 'auto'));
+    expect(autoCycle).toEqual([...LOOP_PATH_VARIANT_IDS]);
   });
 });

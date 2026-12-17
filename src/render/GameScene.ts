@@ -3,16 +3,18 @@ import { buildDockRoute } from '../engine/collision';
 import { GameEngine } from '../engine/gameEngine';
 import {
   BELT_LANES,
+  DEFAULT_LOOP_VARIANT,
   FEEDER_ROW_SPACING,
+  getLoopPathVariant,
   LANE_GATE_Z,
   LANE_X,
   PASSENGER_LANE_SPACING,
   sampleFeederRampTrack,
   sampleInfinityLoopAt,
-  sampleLoopTrack,
+  sampleLoopVariantTrack,
   sampleTopFeederPositions,
 } from '../engine/passengerLoop';
-import { COLOR_PALETTE, GameColor, Vec2 } from '../engine/types';
+import { COLOR_PALETTE, GameColor, LoopPathVariantId, Vec2 } from '../engine/types';
 import { BUS_PARK_THEME, GameTheme } from './theme';
 import {
   animatePassengerLimbs,
@@ -132,7 +134,17 @@ export interface SceneCallbacks {
   onBoardingOpportunity?: () => void;
 }
 
-const DOCK_Z = -0.15;
+/** Upper boarding bay row Z (stops sit above the dedicated dock driving road). */
+const DOCK_Z = -0.78;
+/** Lower dock driving road centerline Z where cars arrive into & depart from bays. */
+const DOCK_ROAD_Z = 1.0;
+/** World Z of the top outer curb of the dock (aligned with passenger loop boarding gate). */
+const DOCK_TOP_Z = -1.95;
+/** World Z dividing the dock driving road from the parking lot below. */
+const LOT_TOP_Z = 1.65;
+/** Target screen percentage from the top edge for the top of the passenger loop (z = -7.52). */
+const MOBILE_TOP_MARGIN_PCT = 15.0;
+const LOOP_TOP_EDGE_Z = -7.52;
 
 export function getDockSlotPosition(index: number): Vec2 {
   const spacing = 1.4;
@@ -156,9 +168,11 @@ export class GameScene {
   private pointer = new THREE.Vector2();
 
   private environmentGroup = new THREE.Group();
+  private loopTrackGroup = new THREE.Group();
   private vehicleGroup = new THREE.Group();
   private passengerGroup = new THREE.Group();
   private fxGroup = new THREE.Group();
+  private loopVariantId: LoopPathVariantId = DEFAULT_LOOP_VARIANT;
   private dockSlotMeshes = new Map<number, THREE.Group>();
   private swayingTrees: { mesh: THREE.Object3D; phase: number }[] = [];
 
@@ -223,6 +237,7 @@ export class GameScene {
 
     this.setupLighting();
     this.scene.add(this.environmentGroup);
+    this.scene.add(this.loopTrackGroup);
     this.scene.add(this.vehicleGroup);
     this.scene.add(this.passengerGroup);
     this.scene.add(this.loopWalkerGroup);
@@ -261,19 +276,63 @@ export class GameScene {
     this.scene.add(rim);
   }
 
+  private solveLookAtZForTopMargin(
+    camY: number,
+    camZ: number,
+    desiredTopPct: number,
+    refZ: number
+  ): number {
+    const tanHalfY = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+    const projectTopPct = (targetZ: number) => {
+      const fy = -camY;
+      const fz = targetZ - camZ;
+      const flen = Math.hypot(fy, fz);
+      const fuy = fy / flen;
+      const fuz = fz / flen;
+      const uuy = -fuz;
+      const uuz = fuy;
+      const vy = -camY;
+      const vz = refZ - camZ;
+      const depth = vy * fuy + vz * fuz;
+      const upCoord = vy * uuy + vz * uuz;
+      const ndcY = upCoord / (depth * tanHalfY);
+      return ((1 - ndcY) / 2) * 100;
+    };
+
+    let lo = -2.0;
+    let hi = 8.0;
+    for (let i = 0; i < 20; i++) {
+      const mid = (lo + hi) / 2;
+      if (projectTopPct(mid) > desiredTopPct) lo = mid;
+      else hi = mid;
+    }
+    return (lo + hi) / 2;
+  }
+
   private handleResize = (): void => {
     const w = Math.max(this.container.clientWidth, 1);
     const h = Math.max(this.container.clientHeight, 1);
     const aspect = w / h;
 
     this.camera.aspect = aspect;
+    let camY: number;
+    let camZ: number;
     if (aspect < 0.72) {
       const distScale = 0.62 / Math.max(aspect, 0.42);
-      this.camera.position.set(0, 24.5 * distScale, 17.2 * distScale);
+      camY = 24.5 * distScale;
+      camZ = 17.2 * distScale;
     } else {
-      this.camera.position.set(0, 24.0, 16.8);
+      camY = 24.0;
+      camZ = 16.8;
     }
-    this.camera.lookAt(0, 0, 2.05);
+    const targetZ = this.solveLookAtZForTopMargin(
+      camY,
+      camZ,
+      MOBILE_TOP_MARGIN_PCT,
+      LOOP_TOP_EDGE_Z
+    );
+    this.camera.position.set(0, camY, camZ);
+    this.camera.lookAt(0, 0, targetZ);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   };
@@ -329,9 +388,29 @@ export class GameScene {
     }
   }
 
-  public loadLevel(engine: GameEngine): void {
+  public getLoopVariant(): LoopPathVariantId {
+    return this.loopVariantId;
+  }
+
+  /**
+   * Switches the active passenger loop path variant live without resetting vehicles or progress.
+   */
+  public setLoopVariant(variantId: LoopPathVariantId, engine?: GameEngine): void {
+    const targetEngine = engine ?? this.engineRef;
+    this.loopVariantId = variantId;
+    this.rebuildLoopTrack();
+    if (targetEngine) {
+      this.syncPassengers(targetEngine, true);
+    }
+  }
+
+  public loadLevel(engine: GameEngine, variantId?: LoopPathVariantId): void {
+    if (variantId) {
+      this.loopVariantId = variantId;
+    }
     this.engineRef = engine;
     this.clearGroup(this.environmentGroup);
+    this.clearGroup(this.loopTrackGroup);
     this.clearGroup(this.vehicleGroup);
     this.clearGroup(this.passengerGroup);
     this.clearGroup(this.loopWalkerGroup);
@@ -388,7 +467,7 @@ export class GameScene {
     this.environmentGroup.add(grass);
 
     // Full-width, edge-to-edge darker gray Parking Lot floor (extends left, right, and bottom of screen)
-    const lotTopZ = DOCK_Z + 1.8;
+    const lotTopZ = LOT_TOP_Z;
     const lotDepth = 36;
     const lotFloor = new THREE.Mesh(
       new THREE.BoxGeometry(64, 0.16, lotDepth),
@@ -398,14 +477,37 @@ export class GameScene {
     lotFloor.receiveShadow = true;
     this.environmentGroup.add(lotFloor);
 
-    // Full-width taller Asphalt Boarding Dock strip (~2-lane height for spacious single-row docking)
+    // Unified Asphalt Dock + Lower Driving Road surface (z ∈ [-1.95, +1.65])
+    // Upper half holds the 8 boarding stops (DOCK_Z = -0.78), lower half is the driving lane (DOCK_ROAD_Z = 1.0)
+    const bayDividerZ = 0.35;
+    const totalDockDepth = lotTopZ - DOCK_TOP_Z;
     const dockPad = new THREE.Mesh(
-      new THREE.BoxGeometry(64, 0.15, 3.6),
+      new THREE.BoxGeometry(64, 0.15, totalDockDepth),
       new THREE.MeshStandardMaterial({ color: this.theme.dockAsphaltColor, roughness: 0.88 })
     );
-    dockPad.position.set(0, 0.005, DOCK_Z);
+    dockPad.position.set(0, 0.005, (DOCK_TOP_Z + lotTopZ) / 2);
     dockPad.receiveShadow = true;
     this.environmentGroup.add(dockPad);
+
+    // Subtle lane separator between upper dock stops and lower driving lane
+    const bayRoadLine = new THREE.Mesh(
+      new THREE.BoxGeometry(64, 0.156, 0.05),
+      new THREE.MeshBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.45 })
+    );
+    bayRoadLine.position.set(0, 0.011, bayDividerZ);
+    this.environmentGroup.add(bayRoadLine);
+
+    // Subtle dashed centerline markings along the lower dock driving road
+    const dashMat = new THREE.MeshBasicMaterial({
+      color: 0xcbd5e1,
+      transparent: true,
+      opacity: 0.55,
+    });
+    for (let dx = -12; dx <= 12; dx += 1.45) {
+      const dash = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.158, 0.06), dashMat);
+      dash.position.set(dx, 0.011, DOCK_ROAD_Z);
+      this.environmentGroup.add(dash);
+    }
 
     // Crisp split top curb with an open central boarding gateway (x ∈ [-1.35, +1.35]) matching reference design
     const curbWallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
@@ -416,22 +518,22 @@ export class GameScene {
       new THREE.BoxGeometry(sideCurbLen, 0.17, 0.14),
       curbWallMat
     );
-    topCurbLeft.position.set(-(gateHalfW + sideCurbLen / 2), 0.015, DOCK_Z - 1.82);
+    topCurbLeft.position.set(-(gateHalfW + sideCurbLen / 2), 0.015, DOCK_TOP_Z - 0.02);
     this.environmentGroup.add(topCurbLeft);
 
     const topCurbRight = new THREE.Mesh(
       new THREE.BoxGeometry(sideCurbLen, 0.17, 0.14),
       curbWallMat
     );
-    topCurbRight.position.set(gateHalfW + sideCurbLen / 2, 0.015, DOCK_Z - 1.82);
+    topCurbRight.position.set(gateHalfW + sideCurbLen / 2, 0.015, DOCK_TOP_Z - 0.02);
     this.environmentGroup.add(topCurbRight);
 
-    // Seamless dark-asphalt boarding passageway bridging the bottom of the oval loop directly onto the dock
+    // Seamless dark-asphalt boarding passageway bridging the bottom of the loop directly onto the dock
     const gatePassage = new THREE.Mesh(
       new THREE.BoxGeometry(gateHalfW * 2 - 0.06, 0.165, 1.35),
       new THREE.MeshStandardMaterial({ color: this.theme.dockAsphaltColor, roughness: 0.88 })
     );
-    gatePassage.position.set(0, 0.015, DOCK_Z - 2.18);
+    gatePassage.position.set(0, 0.015, DOCK_TOP_Z - 0.38);
     gatePassage.receiveShadow = true;
     this.environmentGroup.add(gatePassage);
 
@@ -441,7 +543,7 @@ export class GameScene {
         new THREE.BoxGeometry(0.14, 0.175, 0.56),
         curbWallMat
       );
-      gateCorner.position.set(side * gateHalfW, 0.018, DOCK_Z - 2.04);
+      gateCorner.position.set(side * gateHalfW, 0.018, DOCK_TOP_Z - 0.24);
       this.environmentGroup.add(gateCorner);
     }
 
@@ -455,7 +557,43 @@ export class GameScene {
     // 8 Dock Slots
     this.rebuildDockSlots(engine);
 
-    // 1. Three Sweeping Curved Feeder Ramps descending from the top of the screen into the ∞ loop
+    // Passenger Loop & Side Feeder Roads (driven by active LoopPathVariant)
+    this.rebuildLoopTrack();
+
+    this.addSceneryProps(engine.level.scenery);
+  }
+
+  private createIslandMesh(
+    points: Vec2[],
+    depth: number,
+    topY: number,
+    material: THREE.Material
+  ): THREE.Mesh {
+    const shape = new THREE.Shape();
+    points.forEach((pt, idx) => {
+      if (idx === 0) shape.moveTo(pt.x, pt.z);
+      else shape.lineTo(pt.x, pt.z);
+    });
+    shape.closePath();
+
+    const geom = new THREE.ExtrudeGeometry(shape, {
+      depth,
+      bevelEnabled: false,
+      curveSegments: 12,
+    });
+    geom.rotateX(Math.PI / 2);
+
+    const mesh = new THREE.Mesh(geom, material);
+    mesh.position.y = topY;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  private rebuildLoopTrack(): void {
+    this.clearGroup(this.loopTrackGroup);
+    this.laneGateIndicators.clear();
+
+    const variant = getLoopPathVariant(this.loopVariantId);
     const trackMat = new THREE.MeshStandardMaterial({
       color: this.theme.loopPathColor,
       roughness: 0.8,
@@ -464,11 +602,14 @@ export class GameScene {
       color: 0xffffff,
       roughness: 0.72,
     });
+    const grassIslandMat = new THREE.MeshStandardMaterial({
+      color: 0x58b96a,
+      roughness: 0.9,
+    });
 
-    this.laneGateIndicators.clear();
-
+    // 1. Side Sweeping Curved Feeder Ramps connecting into the variant's left & right flanks
     ([0, 2] as const).forEach((laneIdx) => {
-      const rampPts = sampleFeederRampTrack(laneIdx, 56);
+      const rampPts = sampleFeederRampTrack(laneIdx, 56, this.loopVariantId);
       for (const pt of rampPts) {
         const curbDisc = new THREE.Mesh(
           new THREE.CylinderGeometry(1.18, 1.2, 0.06, 18),
@@ -476,7 +617,7 @@ export class GameScene {
         );
         curbDisc.position.set(pt.x, 0.0, pt.z);
         curbDisc.receiveShadow = true;
-        this.environmentGroup.add(curbDisc);
+        this.loopTrackGroup.add(curbDisc);
 
         const innerDisc = new THREE.Mesh(
           new THREE.CylinderGeometry(1.06, 1.06, 0.08, 18),
@@ -484,10 +625,10 @@ export class GameScene {
         );
         innerDisc.position.set(pt.x, 0.012, pt.z);
         innerDisc.receiveShadow = true;
-        this.environmentGroup.add(innerDisc);
+        this.loopTrackGroup.add(innerDisc);
       }
 
-      // Inward arrow indicator where each side feeder road merges into the oval loop
+      // Inward arrow indicator where each side feeder road merges into the loop
       const entryPt = rampPts[0];
       const arrowCanvas = document.createElement('canvas');
       arrowCanvas.width = 64;
@@ -505,33 +646,33 @@ export class GameScene {
       actx.closePath();
       actx.fill();
       const arrowTex = new THREE.CanvasTexture(arrowCanvas);
+      const isActive = laneIdx === this.activeLaneIndex;
       const indicator = new THREE.Mesh(
         new THREE.PlaneGeometry(0.66, 0.66),
         new THREE.MeshBasicMaterial({
           map: arrowTex,
-          color: laneIdx === 0 ? 0x22c55e : 0x94a3b8,
+          color: isActive ? 0x22c55e : 0x94a3b8,
           transparent: true,
-          opacity: laneIdx === 0 ? 0.95 : 0.4,
+          opacity: isActive ? 0.95 : 0.32,
         })
       );
       indicator.rotation.x = -Math.PI / 2;
-      // Rotate downward arrow to point right (lane 0) or left (lane 2) into the oval
       indicator.rotation.z = laneIdx === 0 ? Math.PI / 2 : -Math.PI / 2;
       indicator.position.set(entryPt.x + (laneIdx === 0 ? -0.35 : 0.35), 0.075, entryPt.z);
-      this.environmentGroup.add(indicator);
+      this.loopTrackGroup.add(indicator);
       this.laneGateIndicators.set(laneIdx, indicator);
     });
 
-    // 2. Wide Horizontal Passenger Loop Track (fits 4-abreast 1.3x running crowd cleanly!)
-    const infinityPoints = sampleLoopTrack('figure8', 130);
-    for (const pt of infinityPoints) {
+    // 2. Active Loop Variant Track (fits 4-abreast 1.3x running crowd cleanly!)
+    const trackPoints = sampleLoopVariantTrack(this.loopVariantId, variant.trackSamples);
+    for (const pt of trackPoints) {
       const curbDisc = new THREE.Mesh(
         new THREE.CylinderGeometry(1.12, 1.14, 0.06, 18),
         curbMat
       );
       curbDisc.position.set(pt.x, 0.0, pt.z);
       curbDisc.receiveShadow = true;
-      this.environmentGroup.add(curbDisc);
+      this.loopTrackGroup.add(curbDisc);
 
       const innerDisc = new THREE.Mesh(
         new THREE.CylinderGeometry(1.0, 1.0, 0.082, 18),
@@ -539,29 +680,17 @@ export class GameScene {
       );
       innerDisc.position.set(pt.x, 0.013, pt.z);
       innerDisc.receiveShadow = true;
-      this.environmentGroup.add(innerDisc);
+      this.loopTrackGroup.add(innerDisc);
     }
 
-    // Crisp inner green grass island + white inner curb sized to the wider horizontal oval opening
-    const innerCurbIsland = new THREE.Mesh(
-      new THREE.CylinderGeometry(1, 1, 0.092, 48),
-      curbMat
-    );
-    innerCurbIsland.scale.set(1.62, 1, 0.68);
-    innerCurbIsland.position.set(0, 0.014, -4.8);
-    innerCurbIsland.receiveShadow = true;
-    this.environmentGroup.add(innerCurbIsland);
+    // 3. Variant-specific inner green grass island(s) + crisp white inner curbs
+    for (const island of variant.islands) {
+      const curbMesh = this.createIslandMesh(island.curbPoints, 0.092, 0.06, curbMat);
+      this.loopTrackGroup.add(curbMesh);
 
-    const innerGrassIsland = new THREE.Mesh(
-      new THREE.CylinderGeometry(1, 1, 0.098, 48),
-      new THREE.MeshStandardMaterial({ color: 0x58b96a, roughness: 0.9 })
-    );
-    innerGrassIsland.scale.set(1.52, 1, 0.58);
-    innerGrassIsland.position.set(0, 0.016, -4.8);
-    innerGrassIsland.receiveShadow = true;
-    this.environmentGroup.add(innerGrassIsland);
-
-    this.addSceneryProps(engine.level.scenery);
+      const grassMesh = this.createIslandMesh(island.grassPoints, 0.098, 0.065, grassIslandMat);
+      this.loopTrackGroup.add(grassMesh);
+    }
   }
 
   public rebuildDockSlots(engine: GameEngine): void {
@@ -616,7 +745,7 @@ export class GameScene {
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       const plane = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.18, 2.25),
+        new THREE.PlaneGeometry(1.18, 2.0),
         new THREE.MeshBasicMaterial({ map: tex, transparent: true })
       );
       plane.rotation.x = -Math.PI / 2;
@@ -842,11 +971,22 @@ export class GameScene {
    */
   public getEligibleBeltSlotsByDock(): Record<number, number[]> {
     const result: Record<number, number[]> = {};
+    const variant = getLoopPathVariant(this.loopVariantId);
     const snapshot = this.beltVisuals
       .filter((b) => b.color !== null && !b.entryAnim)
       .map((b) => {
-        const { pos } = sampleInfinityLoopAt(b.baseDistance + this.loopScrollDist, b.lane);
-        return { idx: b.slotIndex, x: pos.x, z: pos.z };
+        const { pos, centerPos } = sampleInfinityLoopAt(
+          b.baseDistance + this.loopScrollDist,
+          b.lane,
+          this.loopVariantId
+        );
+        return {
+          idx: b.slotIndex,
+          lane: b.lane,
+          x: pos.x,
+          centerX: centerPos.x,
+          centerZ: centerPos.z,
+        };
       });
 
     for (let slotIdx = 0; slotIdx < 8; slotIdx++) {
@@ -854,15 +994,14 @@ export class GameScene {
       const anchorX = Math.max(-2.35, Math.min(2.35, dockPos.x));
 
       const eligible = snapshot.filter((p) => {
-        // Must be on the front/bottom arc facing the docked cars (never from the top half)
-        if (p.z < -3.45) return false;
-        // Must be near this dock slot's approaching side of the compact round ring
-        return Math.abs(p.x - anchorX) <= 2.15;
+        // Check track centerline Z so ALL 4 parallel lanes (including the innermost lane) board cleanly!
+        if (p.centerZ < variant.boardingMinZ) return false;
+        // Must be near this dock slot's approaching side of the loop
+        return Math.abs(p.centerX - anchorX) <= variant.boardingReachX;
       });
 
-      // Strict sequential order ("sıra sıra") along the round loop's bottom travel direction:
-      // Bottom arc travels right-to-left (smallest X is always the head of the line!).
-      eligible.sort((a, b) => a.x - b.x);
+      // Strict sequential order along the loop's bottom travel direction, outer lane first
+      eligible.sort((a, b) => a.centerX - b.centerX || a.lane - b.lane);
       result[slotIdx] = eligible.map((p) => p.idx);
     }
 
@@ -885,10 +1024,10 @@ export class GameScene {
       mat.opacity = isActive ? 0.95 : 0.32;
     });
 
-    const { totalLen } = sampleInfinityLoopAt(0);
+    const { totalLen } = sampleInfinityLoopAt(0, 0, this.loopVariantId);
     const slotCount = engine.beltSlots.length;
     const rowCount = Math.max(1, Math.ceil(slotCount / BELT_LANES));
-    // Pack 3-abreast rows cleanly around the ∞ loop (~0.50 units between rows)
+    // Pack 4-abreast rows cleanly around the active loop variant
     const stepDist = totalLen / rowCount;
 
     if (instant || this.beltVisuals.length !== slotCount) {
@@ -897,7 +1036,7 @@ export class GameScene {
       this.managedLanes = [[], [], []];
       this.beltVisuals = [];
 
-      // 1. Build fixed 3-abreast revolving belt slots around the ∞ loop (null = empty gap!)
+      // 1. Build fixed 4-abreast revolving belt slots around the loop (null = empty gap!)
       for (let i = 0; i < slotCount; i++) {
         const color = engine.beltSlots[i];
         const row = Math.floor(i / BELT_LANES);
@@ -905,9 +1044,13 @@ export class GameScene {
         const baseDistance = row * stepDist;
         let mesh: THREE.Group | null = null;
         if (color) {
-          const { pos } = sampleInfinityLoopAt(baseDistance + this.loopScrollDist, lane);
+          const { pos } = sampleInfinityLoopAt(
+            baseDistance + this.loopScrollDist,
+            lane,
+            this.loopVariantId
+          );
           mesh = createPassengerMesh(color);
-          // Slight +0.16 Z perspective offset centers tall passenger figures visually on the ∞ track
+          // Slight +0.16 Z perspective offset centers tall passenger figures visually on the track
           mesh.position.set(pos.x, 0.04, pos.z + 0.16);
           this.loopWalkerGroup.add(mesh);
         }
@@ -921,11 +1064,17 @@ export class GameScene {
         });
       }
 
-      // 2. Place remaining incoming crowd in the 3 top feeder lanes (4-abreast rows)
+      // 2. Place remaining incoming crowd in the side feeder lanes (4-abreast rows)
       for (const li of [0, 1, 2] as const) {
         const laneQueue = feederLanes[li];
         const consumed = engine.laneConsumed[li];
-        const positions = sampleTopFeederPositions(li, laneQueue.length, FEEDER_ROW_SPACING, consumed);
+        const positions = sampleTopFeederPositions(
+          li,
+          laneQueue.length,
+          FEEDER_ROW_SPACING,
+          consumed,
+          this.loopVariantId
+        );
         for (let i = 0; i < positions.length; i++) {
           const pMesh = createPassengerMesh(laneQueue[i]);
           pMesh.position.set(positions[i].x, 0.06, positions[i].z);
@@ -955,7 +1104,11 @@ export class GameScene {
       }
       vis.color = desired;
       if (desired) {
-        const { pos } = sampleInfinityLoopAt(vis.baseDistance + this.loopScrollDist, vis.lane);
+        const { pos } = sampleInfinityLoopAt(
+          vis.baseDistance + this.loopScrollDist,
+          vis.lane,
+          this.loopVariantId
+        );
         const mesh = createPassengerMesh(desired);
         if (vis.entryAnim) {
           mesh.position.set(vis.entryAnim.startX, 0.06, vis.entryAnim.startZ);
@@ -973,7 +1126,13 @@ export class GameScene {
     for (const li of [0, 1, 2] as const) {
       const laneQueue = feederLanes[li];
       const consumed = engine.laneConsumed[li];
-      const positions = sampleTopFeederPositions(li, laneQueue.length, FEEDER_ROW_SPACING, consumed);
+      const positions = sampleTopFeederPositions(
+        li,
+        laneQueue.length,
+        FEEDER_ROW_SPACING,
+        consumed,
+        this.loopVariantId
+      );
       const managed = this.managedLanes[li];
 
       // Pop any front passengers that have already entered the ∞ loop
@@ -1140,10 +1299,14 @@ export class GameScene {
     const dockPos = getDockSlotPosition(dockSlotIndex);
     const pMesh = createPassengerMesh(color);
 
-    // Launch directly from the exact revolving ∞ belt slot where this passenger stood (leaving a visible gap!)
+    // Launch directly from the exact revolving belt slot where this passenger stood (leaving a visible gap!)
     const vis = this.beltVisuals[beltSlotIndex];
     const startPos = vis
-      ? sampleInfinityLoopAt(vis.baseDistance + this.loopScrollDist, vis.lane).pos
+      ? sampleInfinityLoopAt(
+          vis.baseDistance + this.loopScrollDist,
+          vis.lane,
+          this.loopVariantId
+        ).pos
       : { x: -3.1, z: -2.1 };
 
     pMesh.position.set(startPos.x, 0.1, startPos.z);
@@ -1184,7 +1347,11 @@ export class GameScene {
     const exitX = dockPos.x < 0 ? -12.0 : 12.0;
     this.activeDrives.push({
       vehicleId,
-      waypoints: [dockPos, { x: exitX, z: DOCK_Z }],
+      waypoints: [
+        dockPos,
+        { x: dockPos.x, z: DOCK_ROAD_Z },
+        { x: exitX, z: DOCK_ROAD_Z },
+      ],
       segmentIndex: 0,
       segmentProgress: 0,
       speed: 24,
@@ -1272,7 +1439,7 @@ export class GameScene {
     });
     const sprite = new THREE.Sprite(mat);
     const baseY = 0.34;
-    sprite.position.set(dockPos.x, baseY, DOCK_Z + 0.88);
+    sprite.position.set(dockPos.x, baseY, DOCK_Z + 0.82);
     sprite.scale.set(0.01, 0.01, 1);
     sprite.renderOrder = 20;
     this.fxGroup.add(sprite);
@@ -1541,18 +1708,16 @@ export class GameScene {
       if (this.feederRefillCooldown > 0) {
         this.feederRefillCooldown = Math.max(0, this.feederRefillCooldown - dt);
       }
-      const feederEntries: readonly Vec2[] = [
-        { x: -2.65, z: -4.65 }, // Left side road junction on wide oval
-        { x: 0, z: -6.2 },      // Unused center
-        { x: 2.65, z: -4.65 },  // Right side road junction on wide oval
-      ];
+      const variant = getLoopPathVariant(this.loopVariantId);
+      const feederEntries = variant.feederJunctions;
       let anyRefilled = false;
       let bestGap: { slot: BeltSlotVisual; dist: number } | null = null;
 
       for (const b of this.beltVisuals) {
         const { pos, centerPos, tangent } = sampleInfinityLoopAt(
           b.baseDistance + this.loopScrollDist,
-          b.lane
+          b.lane,
+          this.loopVariantId
         );
 
         if (b.mesh) {

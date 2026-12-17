@@ -2,7 +2,9 @@ import { checkVehicleEscape } from './collision';
 import {
   GameColor,
   getScaledVehicleSpecs,
+  LoopPathVariantId,
   LoopShape,
+  LoopVariantPreference,
   Vec2,
   VehicleDef,
   VehicleState,
@@ -262,6 +264,241 @@ function sampleAtDistance(
   };
 }
 
+export interface LoopIslandPolygon {
+  /** Closed 2D polygon points in world XZ for the inner grass island */
+  grassPoints: Vec2[];
+  /** Closed 2D polygon points in world XZ for the white inner curb rim */
+  curbPoints: Vec2[];
+}
+
+export interface LoopPathVariant {
+  id: LoopPathVariantId;
+  /** i18n key for UI display */
+  labelKey: string;
+  /** Builds the closed high-resolution centerline curve (clockwise in XZ) */
+  buildCurve: () => Vec2[];
+  /** Junction points where Left (0), Center (1), and Right (2) feeder roads attach */
+  feederJunctions: readonly [Vec2, Vec2, Vec2];
+  /** Inner grass islands with matching white curbs */
+  islands: LoopIslandPolygon[];
+  /** Front/bottom boarding zone minimum Z threshold */
+  boardingMinZ: number;
+  /** Horizontal boarding reach around each dock slot's anchor X */
+  boardingReachX: number;
+  /** Number of walkway discs used to render the smooth track */
+  trackSamples: number;
+}
+
+export const DEFAULT_LOOP_VARIANT: LoopPathVariantId = 'oval';
+
+export const LOOP_PATH_VARIANT_IDS: readonly LoopPathVariantId[] = [
+  'oval',
+  'stadium',
+  'peanut',
+];
+
+function buildEllipsePoints(
+  cx: number,
+  cz: number,
+  rx: number,
+  rz: number,
+  steps = 64
+): Vec2[] {
+  const pts: Vec2[] = [];
+  for (let i = 0; i < steps; i++) {
+    const theta = (i / steps) * Math.PI * 2;
+    pts.push({
+      x: cx + Math.cos(theta) * rx,
+      z: cz + Math.sin(theta) * rz,
+    });
+  }
+  return pts;
+}
+
+function buildStadiumPoints(
+  cx: number,
+  cz: number,
+  straightHalf: number,
+  radius: number,
+  arcSteps = 48,
+  lineSteps = 32,
+  closeLoop = false
+): Vec2[] {
+  const pts: Vec2[] = [];
+  // Right semicircle (-PI/2 -> +PI/2)
+  for (let i = 0; i <= arcSteps; i++) {
+    const theta = -Math.PI / 2 + (i / arcSteps) * Math.PI;
+    pts.push({
+      x: cx + straightHalf + Math.cos(theta) * radius,
+      z: cz + Math.sin(theta) * radius,
+    });
+  }
+  // Bottom straight (+S -> -S)
+  for (let i = 1; i <= lineSteps; i++) {
+    const u = i / lineSteps;
+    pts.push({
+      x: cx + straightHalf - 2 * straightHalf * u,
+      z: cz + radius,
+    });
+  }
+  // Left semicircle (+PI/2 -> +3PI/2)
+  for (let i = 1; i <= arcSteps; i++) {
+    const theta = Math.PI / 2 + (i / arcSteps) * Math.PI;
+    pts.push({
+      x: cx - straightHalf + Math.cos(theta) * radius,
+      z: cz + Math.sin(theta) * radius,
+    });
+  }
+  // Top straight (-S -> +S)
+  const topEnd = closeLoop ? lineSteps : lineSteps - 1;
+  for (let i = 1; i <= topEnd; i++) {
+    const u = i / lineSteps;
+    pts.push({
+      x: cx - straightHalf + 2 * straightHalf * u,
+      z: cz - radius,
+    });
+  }
+  return pts;
+}
+
+function buildPeanutPoints(
+  cx: number,
+  cz: number,
+  rx: number,
+  sin1: number,
+  sin3: number,
+  steps = 240,
+  closeLoop = false
+): Vec2[] {
+  const pts: Vec2[] = [];
+  const end = closeLoop ? steps : steps - 1;
+  for (let i = 0; i <= end; i++) {
+    const theta = (i / steps) * Math.PI * 2;
+    pts.push({
+      x: cx + Math.cos(theta) * rx,
+      z: cz + Math.sin(theta) * sin1 + Math.sin(3 * theta) * sin3,
+    });
+  }
+  return pts;
+}
+
+/**
+ * Registry of all passenger loop path variants.
+ * To add a new shape, simply add a new entry here and in `LoopPathVariantId`.
+ */
+export const LOOP_PATH_VARIANTS: Record<LoopPathVariantId, LoopPathVariant> = {
+  // Variant 1: Classic wide horizontal oval (original default)
+  oval: {
+    id: 'oval',
+    labelKey: 'loopVariant.oval',
+    buildCurve: () => {
+      const pts: Vec2[] = [];
+      const ringCz = -4.8;
+      const rx = 2.65;
+      const rz = 1.58;
+      const steps = 240;
+      for (let i = 0; i <= steps; i++) {
+        const theta = (i / steps) * Math.PI * 2;
+        pts.push({
+          x: Math.cos(theta) * rx,
+          z: ringCz + Math.sin(theta) * rz,
+        });
+      }
+      return pts;
+    },
+    feederJunctions: [
+      { x: -2.65, z: -4.65 },
+      { x: 0, z: -6.2 },
+      { x: 2.65, z: -4.65 },
+    ],
+    islands: [
+      {
+        grassPoints: buildEllipsePoints(0, -4.8, 1.52, 0.58, 64),
+        curbPoints: buildEllipsePoints(0, -4.8, 1.62, 0.68, 64),
+      },
+    ],
+    boardingMinZ: -3.9,
+    boardingReachX: 2.35,
+    trackSamples: 130,
+  },
+
+  // Variant 2: Wide racetrack / stadium with straight top & bottom promenades
+  stadium: {
+    id: 'stadium',
+    labelKey: 'loopVariant.stadium',
+    buildCurve: () => buildStadiumPoints(0, -4.82, 1.75, 1.52, 48, 36, true),
+    feederJunctions: [
+      { x: -3.27, z: -4.82 },
+      { x: 0, z: -6.34 },
+      { x: 3.27, z: -4.82 },
+    ],
+    islands: [
+      {
+        grassPoints: buildStadiumPoints(0, -4.82, 1.75, 0.48, 28, 12, false),
+        curbPoints: buildStadiumPoints(0, -4.82, 1.75, 0.58, 28, 12, false),
+      },
+    ],
+    boardingMinZ: -3.9,
+    boardingReachX: 2.55,
+    trackSamples: 150,
+  },
+
+  // Variant 3: Wavy peanut / bowtie promenade with pinched center waist
+  peanut: {
+    id: 'peanut',
+    labelKey: 'loopVariant.peanut',
+    buildCurve: () => buildPeanutPoints(0, -4.82, 3.35, 1.66, 0.5, 260, true),
+    feederJunctions: [
+      { x: -3.35, z: -4.82 },
+      { x: 0, z: -5.98 },
+      { x: 3.35, z: -4.82 },
+    ],
+    islands: [
+      {
+        grassPoints: buildPeanutPoints(0, -4.82, 2.15, 0.44, 0.26, 96, false),
+        curbPoints: buildPeanutPoints(0, -4.82, 2.25, 0.54, 0.28, 96, false),
+      },
+    ],
+    boardingMinZ: -4.05,
+    boardingReachX: 2.55,
+    trackSamples: 160,
+  },
+};
+
+export function getLoopPathVariant(variantId: LoopPathVariantId = DEFAULT_LOOP_VARIANT): LoopPathVariant {
+  return LOOP_PATH_VARIANTS[variantId] ?? LOOP_PATH_VARIANTS[DEFAULT_LOOP_VARIANT];
+}
+
+/**
+ * Resolves the active loop path variant from either an explicit user choice
+ * or `'auto'` (which cycles cleanly across variants per level).
+ */
+export function resolveLoopPathVariant(
+  levelId: number,
+  preference: LoopVariantPreference = DEFAULT_LOOP_VARIANT
+): LoopPathVariantId {
+  if (preference === 'auto') {
+    const idx = Math.max(0, levelId - 1) % LOOP_PATH_VARIANT_IDS.length;
+    return LOOP_PATH_VARIANT_IDS[idx];
+  }
+  return preference in LOOP_PATH_VARIANTS ? preference : DEFAULT_LOOP_VARIANT;
+}
+
+const variantTrackTableCache = new Map<
+  LoopPathVariantId,
+  { pts: Vec2[]; cumLen: number[]; totalLen: number }
+>();
+
+function getVariantTrackTable(variantId: LoopPathVariantId = DEFAULT_LOOP_VARIANT) {
+  let table = variantTrackTableCache.get(variantId);
+  if (!table) {
+    const variant = getLoopPathVariant(variantId);
+    table = buildArcLengthTable(variant.buildCurve());
+    variantTrackTableCache.set(variantId, table);
+  }
+  return table;
+}
+
 const trackTableCache = new Map<
   LoopShape,
   { pts: Vec2[]; cumLen: number[]; totalLen: number }
@@ -274,6 +511,25 @@ function getTrackTable(shape: LoopShape) {
     trackTableCache.set(shape, table);
   }
   return table;
+}
+
+/**
+ * Samples `count` uniformly arc-length-spaced points covering the requested loop variant
+ * (used for rendering the smooth paved walkway).
+ */
+export function sampleLoopVariantTrack(
+  variantId: LoopPathVariantId = DEFAULT_LOOP_VARIANT,
+  count?: number
+): Vec2[] {
+  const variant = getLoopPathVariant(variantId);
+  const table = getVariantTrackTable(variantId);
+  const total = Math.max(count ?? variant.trackSamples, 2);
+  const out: Vec2[] = [];
+  for (let i = 0; i < total; i++) {
+    const d = (i / (total - 1)) * table.totalLen;
+    out.push(sampleAtDistance(table, d));
+  }
+  return out;
 }
 
 /**
@@ -337,28 +593,33 @@ export function splitIntoThreeLanes(
 }
 
 /**
- * Generates raw polyline points for the 2 side feeder roads sweeping into the oval loop:
- * - Lane 0 (Left): sweeps smoothly from the left side edge into the left flank of the oval (-2.65, -4.25)
+ * Generates raw polyline points for the 2 side feeder roads sweeping into the active loop variant:
+ * - Lane 0 (Left): sweeps smoothly from the left side edge into the variant's left flank junction
  * - Lane 1 (Center): unused (kept empty so top-center green park stays completely open)
- * - Lane 2 (Right): mirrors Lane 0 from the right side edge into the right flank of the oval (+2.65, -4.25)
+ * - Lane 2 (Right): mirrors Lane 0 from the right side edge into the variant's right flank junction
  */
-export function buildFeederRampCurve(laneIndex: 0 | 1 | 2): Vec2[] {
+export function buildFeederRampCurve(
+  laneIndex: 0 | 1 | 2,
+  variantId: LoopPathVariantId = DEFAULT_LOOP_VARIANT
+): Vec2[] {
+  const variant = getLoopPathVariant(variantId);
+  const junction = variant.feederJunctions[laneIndex];
   const pts: Vec2[] = [];
   const steps = 60;
 
   for (let i = 0; i <= steps; i++) {
-    const u = i / steps; // 0 = junction on left/right side of oval, 1 = past outer screen edge
+    const u = i / steps; // 0 = junction on left/right side of loop, 1 = past outer screen edge
     if (laneIndex === 0) {
-      const x = -2.65 - u * 8.2;
-      const z = -4.65 - Math.pow(u, 1.75) * 8.5;
+      const x = junction.x - u * 8.2;
+      const z = junction.z - Math.pow(u, 1.75) * 8.5;
       pts.push({ x, z });
     } else if (laneIndex === 1) {
-      const x = 0;
-      const z = -6.2 - u * 7.0;
+      const x = junction.x;
+      const z = junction.z - u * 7.0;
       pts.push({ x, z });
     } else {
-      const x = 2.65 + u * 8.2;
-      const z = -4.65 - Math.pow(u, 1.75) * 8.5;
+      const x = junction.x + u * 8.2;
+      const z = junction.z - Math.pow(u, 1.75) * 8.5;
       pts.push({ x, z });
     }
   }
@@ -366,15 +627,19 @@ export function buildFeederRampCurve(laneIndex: 0 | 1 | 2): Vec2[] {
 }
 
 const feederTableCache = new Map<
-  number,
+  string,
   { pts: Vec2[]; cumLen: number[]; totalLen: number }
 >();
 
-function getFeederTable(laneIndex: 0 | 1 | 2) {
-  let table = feederTableCache.get(laneIndex);
+function getFeederTable(
+  laneIndex: 0 | 1 | 2,
+  variantId: LoopPathVariantId = DEFAULT_LOOP_VARIANT
+) {
+  const key = `${variantId}_${laneIndex}`;
+  let table = feederTableCache.get(key);
   if (!table) {
-    table = buildArcLengthTable(buildFeederRampCurve(laneIndex));
-    feederTableCache.set(laneIndex, table);
+    table = buildArcLengthTable(buildFeederRampCurve(laneIndex, variantId));
+    feederTableCache.set(key, table);
   }
   return table;
 }
@@ -382,8 +647,12 @@ function getFeederTable(laneIndex: 0 | 1 | 2) {
 /**
  * Samples uniformly spaced walkway discs for rendering a sweeping top feeder ramp.
  */
-export function sampleFeederRampTrack(laneIndex: 0 | 1 | 2, count = 48): Vec2[] {
-  const table = getFeederTable(laneIndex);
+export function sampleFeederRampTrack(
+  laneIndex: 0 | 1 | 2,
+  count = 48,
+  variantId: LoopPathVariantId = DEFAULT_LOOP_VARIANT
+): Vec2[] {
+  const table = getFeederTable(laneIndex, variantId);
   const out: Vec2[] = [];
   for (let i = 0; i < count; i++) {
     out.push(sampleAtDistance(table, (i / Math.max(count - 1, 1)) * table.totalLen));
@@ -393,14 +662,15 @@ export function sampleFeederRampTrack(laneIndex: 0 | 1 | 2, count = 48): Vec2[] 
 
 /**
  * Computes exact non-overlapping, evenly-spaced single-file positions along the
- * bottom exit chute + full ∞ loop (skipping any second-pass collision at the center X crossing!).
+ * loop variant (skipping any second-pass collision at crossings!).
  */
 export function sampleInfinityQueuePositions(
   count: number,
   spacing = 0.72,
-  minClearance = 0.54
+  minClearance = 0.54,
+  variantId: LoopPathVariantId = DEFAULT_LOOP_VARIANT
 ): Vec2[] {
-  const table = getTrackTable('figure8');
+  const table = getVariantTrackTable(variantId);
   const out: Vec2[] = [];
   let dist = 0;
 
@@ -414,7 +684,7 @@ export function sampleInfinityQueuePositions(
       out.push(candidate);
       dist += spacing;
     } else {
-      // Smoothly step past the center X crossing so no two passengers ever collide!
+      // Smoothly step past any crossing so no two passengers ever collide!
       dist += 0.22;
     }
   }
@@ -432,9 +702,10 @@ export function sampleTopFeederPositions(
   laneIndex: 0 | 1 | 2,
   count: number,
   rowSpacing = FEEDER_ROW_SPACING,
-  consumedCount = 0
+  consumedCount = 0,
+  variantId: LoopPathVariantId = DEFAULT_LOOP_VARIANT
 ): Vec2[] {
-  const table = getFeederTable(laneIndex);
+  const table = getFeederTable(laneIndex, variantId);
   const startOffset = 1.35;
   const maxVisible = Math.min(count, FEEDER_MAX_VISIBLE_ROWS * FEEDER_COLS);
   const baseRow = Math.floor(consumedCount / FEEDER_COLS);
@@ -448,7 +719,7 @@ export function sampleTopFeederPositions(
     if (d > table.totalLen) break;
 
     const center = sampleAtDistance(table, d);
-    // Compute unit tangent pointing downward toward the ∞ loop (decreasing d)
+    // Compute unit tangent pointing downward toward the loop (decreasing d)
     const pAhead = sampleAtDistance(table, Math.max(0, d - 0.15));
     const pBehind = sampleAtDistance(table, Math.min(table.totalLen, d + 0.15));
     const dx = pAhead.x - pBehind.x;
@@ -471,14 +742,15 @@ export function sampleTopFeederPositions(
 }
 
 /**
- * Samples a point and forward tangent at a wrapped arc-length distance along the round circle,
- * offset laterally into one of the parallel moving lanes (lane = 0 .. BELT_LANES - 1).
+ * Samples a point and forward tangent at a wrapped arc-length distance along the active
+ * loop variant, offset laterally into one of the parallel moving lanes (lane = 0 .. BELT_LANES - 1).
  */
 export function sampleInfinityLoopAt(
   dist: number,
-  lane = 0
+  lane = 0,
+  variantId: LoopPathVariantId = DEFAULT_LOOP_VARIANT
 ): { pos: Vec2; centerPos: Vec2; tangent: Vec2; totalLen: number } {
-  const table = getTrackTable('figure8');
+  const table = getVariantTrackTable(variantId);
   const wrapped = ((dist % table.totalLen) + table.totalLen) % table.totalLen;
   const centerPos = sampleAtDistance(table, wrapped);
 

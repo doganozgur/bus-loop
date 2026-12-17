@@ -278,11 +278,12 @@ export function checkVehicleEscape(
 }
 
 /**
- * Generates smooth road waypoints from the lot exit perimeter point to the target dock slot.
+ * Generates smooth road waypoints from the lot exit perimeter point onto the
+ * dedicated dock driving road (z = 1.0) and then up into the target dock bay.
  */
 export function buildDockRoute(exitPoint: Vec2, dockSlotPos: Vec2): Vec2[] {
   const route: Vec2[] = [exitPoint];
-  const topLaneZ = 0.45;
+  const topLaneZ = 1.0;
   const leftLaneX = LOT_BOUNDS.minX - 0.55;
   const rightLaneX = LOT_BOUNDS.maxX + 0.55;
 

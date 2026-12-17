@@ -22,6 +22,15 @@ export type ExitMode = 'straight' | 'arc';
 
 export type LoopShape = 'oval' | 'figure8' | 'diamond';
 
+/**
+ * Selectable visual & geometric variants for the revolving passenger loop walkway.
+ * Add new variant IDs here and register their geometry in `LOOP_PATH_VARIANTS` (`passengerLoop.ts`).
+ */
+export type LoopPathVariantId = 'oval' | 'stadium' | 'peanut';
+
+/** User or game-level preference: a fixed variant or `'auto'` (cycles per level). */
+export type LoopVariantPreference = LoopPathVariantId | 'auto';
+
 export type BoosterType = 'vip' | 'arrange' | 'jumble';
 
 export type DockSlotType = 'vip' | 'standard' | 'locked';

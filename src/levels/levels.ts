@@ -522,8 +522,8 @@ function layoutInterlockingLabyrinth(
 }
 
 /**
- * Marks a difficulty-scaled share of initially-blocked inner vehicles as Mystery ('?')
- * covered vehicles starting from Level 8 (up to ~28% on high levels like Level 67).
+ * Marks a modest, difficulty-scaled share of initially-blocked inner vehicles as Mystery ('?')
+ * covered vehicles starting from Level 8 (2 at Lv 8, scaling gently up to a cap of 6 on Lv 200).
  */
 function assignMysteryCovers(
   defs: VehicleDef[],
@@ -550,10 +550,13 @@ function assignMysteryCovers(
   });
 
   const diff = getDifficultyFactor(levelId);
-  const mysteryShare = 0.14 + diff * 0.16; // 14% at Lv 8 -> 30% at Lv 80+
+  const mysteryShare = 0.04 + diff * 0.06; // ~6% at Lv 8 -> 10% at Lv 200
+  const minMystery = levelId >= 20 ? 2 : 1;
+  const maxMystery = 6;
   const targetCount = Math.min(
     blockedIndices.length,
-    Math.max(2, Math.round(defs.length * mysteryShare))
+    maxMystery,
+    Math.max(minMystery, Math.round(defs.length * mysteryShare))
   );
 
   const chosen = new Set(blockedIndices.slice(0, targetCount));

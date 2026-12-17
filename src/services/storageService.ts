@@ -1,5 +1,6 @@
 import { Preferences } from '@capacitor/preferences';
-import { BoosterType } from '../engine/types';
+import { DEFAULT_LOOP_VARIANT, LOOP_PATH_VARIANTS } from '../engine/passengerLoop';
+import { BoosterType, LoopVariantPreference } from '../engine/types';
 import { detectDeviceLanguage, SupportedLang } from './i18n';
 
 export interface PlayerProgress {
@@ -11,6 +12,7 @@ export interface PlayerProgress {
   soundEnabled: boolean;
   hapticsEnabled: boolean;
   colorblindMode: boolean;
+  loopVariant: LoopVariantPreference;
   language: SupportedLang;
   levelsCompletedSinceAd: number;
 }
@@ -27,6 +29,7 @@ export function getDefaultProgress(): PlayerProgress {
     soundEnabled: true,
     hapticsEnabled: true,
     colorblindMode: false,
+    loopVariant: DEFAULT_LOOP_VARIANT,
     language: detectDeviceLanguage(),
     levelsCompletedSinceAd: 0,
   };
@@ -37,9 +40,15 @@ export async function loadProgress(): Promise<PlayerProgress> {
     const { value } = await Preferences.get({ key: STORAGE_KEY });
     if (!value) return getDefaultProgress();
     const parsed = JSON.parse(value) as Partial<PlayerProgress>;
+    const rawVariant = parsed.loopVariant;
+    const validLoopVariant: LoopVariantPreference =
+      rawVariant === 'auto' || (rawVariant && rawVariant in LOOP_PATH_VARIANTS)
+        ? rawVariant
+        : DEFAULT_LOOP_VARIANT;
     return {
       ...getDefaultProgress(),
       ...parsed,
+      loopVariant: validLoopVariant,
       boosters: {
         ...getDefaultProgress().boosters,
         ...(parsed.boosters ?? {}),
