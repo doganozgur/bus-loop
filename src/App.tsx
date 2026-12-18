@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { soundService } from './audio/soundService';
+import { SplashScreen } from './components/SplashScreen';
 import { GameEngine } from './engine/gameEngine';
 import {
   LOOP_PATH_VARIANT_IDS,
@@ -45,6 +46,8 @@ import {
   saveProgress,
 } from './services/storageService';
 
+type AppScreen = 'splash' | 'menu' | 'game';
+
 type ActiveModal =
   | null
   | 'pause'
@@ -65,6 +68,8 @@ export const App: React.FC = () => {
 
   const [progress, setProgress] = useState<PlayerProgress>(getDefaultProgress);
   const [loaded, setLoaded] = useState(false);
+  const [sceneReady, setSceneReady] = useState(false);
+  const [screen, setScreen] = useState<AppScreen>('splash');
   const [phase, setPhase] = useState<GamePhase>('playing');
   const [queueCount, setQueueCount] = useState(0);
   const [waveInfo, setWaveInfo] = useState({ current: 1, total: 1 });
@@ -299,10 +304,12 @@ export const App: React.FC = () => {
     setQueueCount(engine.passengerQueue.length);
     setWaveInfo({ current: engine.waveIndex + 1, total: engine.totalWaves });
     setPhase(engine.phase);
+    setSceneReady(true);
 
     return () => {
       scene.dispose();
       sceneRef.current = null;
+      setSceneReady(false);
     };
   }, [loaded, persistProgress, pumpBoarding, syncUiFromEngine]);
 
@@ -466,6 +473,14 @@ export const App: React.FC = () => {
   return (
     <div className="game-shell">
       <div ref={canvasHostRef} className="canvas-host" />
+
+      {screen === 'splash' && (
+        <SplashScreen
+          isReady={sceneReady}
+          lang={progress.language}
+          onComplete={() => setScreen('game')}
+        />
+      )}
 
       {/* Top HUD: clean minimal level title */}
       <header className="hud-top">

@@ -513,3 +513,310 @@ body,
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
   pointer-events: none;
 }
+
+/* =========================================================
+   Animated Splash / Loading Screen
+   ========================================================= */
+.splash-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  overflow: hidden;
+  background: linear-gradient(180deg, #4ea9e8 0%, #8cd0f5 48%, #58b96a 100%);
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 0.45s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.splash-overlay.exiting {
+  opacity: 0;
+  transform: scale(1.04);
+  pointer-events: none;
+}
+
+.splash-bg-blur {
+  position: absolute;
+  inset: -24px;
+  background-image: url('/splash-hero.jpg');
+  background-size: cover;
+  background-position: center;
+  filter: blur(22px) saturate(1.12);
+  transform: scale(1.08);
+  opacity: 0.92;
+  z-index: 0;
+}
+
+.splash-art-stage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1;
+  overflow: hidden;
+}
+
+.splash-hero-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 50%;
+  animation: splash-ken-burns 5.5s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+/* On wider desktop/tablet landscape viewports, preserve full bus & kids composition */
+@media (min-aspect-ratio: 4/5) {
+  .splash-hero-img {
+    width: auto;
+    max-width: 100%;
+    height: 100%;
+    object-fit: contain;
+    -webkit-mask-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      #000 7%,
+      #000 93%,
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      #000 7%,
+      #000 93%,
+      transparent 100%
+    );
+  }
+}
+
+.splash-vignette {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(14, 116, 184, 0.28) 0%,
+    rgba(14, 116, 184, 0) 26%,
+    rgba(15, 23, 42, 0) 68%,
+    rgba(15, 23, 42, 0.56) 100%
+  );
+  pointer-events: none;
+}
+
+.splash-sparkles {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.splash-sparkle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: radial-gradient(circle, #ffffff 0%, rgba(254, 240, 138, 0.9) 45%, transparent 72%);
+  animation: splash-twinkle 2.8s ease-in-out infinite;
+  opacity: 0;
+}
+
+.splash-sparkle.s1 {
+  top: 16%;
+  left: 18%;
+  animation-delay: 0.1s;
+}
+
+.splash-sparkle.s2 {
+  top: 22%;
+  right: 20%;
+  width: 12px;
+  height: 12px;
+  animation-delay: 0.9s;
+}
+
+.splash-sparkle.s3 {
+  top: 34%;
+  left: 12%;
+  width: 8px;
+  height: 8px;
+  animation-delay: 1.6s;
+}
+
+.splash-sparkle.s4 {
+  top: 30%;
+  right: 14%;
+  animation-delay: 2.1s;
+}
+
+.splash-header {
+  position: relative;
+  z-index: 3;
+  margin-top: max(var(--safe-top), 24px);
+  padding: 0 20px;
+  text-align: center;
+  animation: splash-title-pop 0.7s cubic-bezier(0.22, 1.25, 0.36, 1) both;
+}
+
+.splash-logo {
+  margin: 0;
+  line-height: 1.05;
+}
+
+.splash-logo-main {
+  display: inline-block;
+  font-size: clamp(32px, 8vw, 48px);
+  font-weight: 900;
+  letter-spacing: 0.01em;
+  color: #fffbeb;
+  text-shadow:
+    0 3px 0 #d97706,
+    0 6px 0 #92400e,
+    0 10px 22px rgba(15, 23, 42, 0.35);
+  -webkit-text-stroke: 1.5px #b45309;
+}
+
+.splash-subtitle {
+  margin: 8px auto 0;
+  display: inline-block;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+}
+
+.splash-footer {
+  position: relative;
+  z-index: 3;
+  width: min(340px, calc(100% - 40px));
+  margin-bottom: max(var(--safe-bottom), 28px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.splash-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  text-shadow: 0 2px 6px rgba(15, 23, 42, 0.55);
+}
+
+.splash-percent {
+  font-variant-numeric: tabular-nums;
+  color: #fef08a;
+}
+
+.splash-bar-track {
+  position: relative;
+  width: 100%;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 2.5px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.32), inset 0 2px 4px rgba(0, 0, 0, 0.35);
+  overflow: visible;
+}
+
+.splash-bar-fill {
+  position: relative;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b 0%, #fbbf24 55%, #fde047 100%);
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.65);
+  overflow: hidden;
+  transition: width 0.08s linear;
+}
+
+.splash-bar-stripes {
+  position: absolute;
+  inset: 0;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.28) 0px,
+    rgba(255, 255, 255, 0.28) 8px,
+    transparent 8px,
+    transparent 16px
+  );
+  background-size: 22.6px 22.6px;
+  animation: splash-stripes 0.75s linear infinite;
+}
+
+.splash-mini-bus {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -62%);
+  filter: drop-shadow(0 3px 5px rgba(15, 23, 42, 0.4));
+  animation: splash-bus-hop 0.45s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+@keyframes splash-ken-burns {
+  0% {
+    transform: scale(1) translateY(0px);
+  }
+  100% {
+    transform: scale(1.045) translateY(-4px);
+  }
+}
+
+@keyframes splash-title-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes splash-stripes {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 22.6px 0;
+  }
+}
+
+@keyframes splash-bus-hop {
+  0% {
+    transform: translate(-50%, -60%);
+  }
+  100% {
+    transform: translate(-50%, -68%);
+  }
+}
+
+@keyframes splash-twinkle {
+  0%,
+  100% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-hero-img,
+  .splash-bar-stripes,
+  .splash-mini-bus,
+  .splash-sparkle,
+  .splash-header {
+    animation: none;
+  }
+}

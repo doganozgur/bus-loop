@@ -63,6 +63,10 @@ const TRANSLATIONS: Record<SupportedLang, Record<string, string>> = {
     'toast.adRewarded': 'Ödülün hesabına eklendi!',
     'toast.notEnoughCoins': 'Yetersiz altın!',
     'toast.purchased': 'Satın alma tamamlandı!',
+    'splash.subtitle': 'Renkli Otobüs Macerası',
+    'splash.step1': 'Motorlar çalıştırılıyor...',
+    'splash.step2': 'Çocuklar otobüse biniyor...',
+    'splash.step3': 'Yola çıkıyoruz!',
   },
   en: {
     'app.title': 'Bus Loop Rush!',
@@ -119,6 +123,10 @@ const TRANSLATIONS: Record<SupportedLang, Record<string, string>> = {
     'toast.adRewarded': 'Reward granted!',
     'toast.notEnoughCoins': 'Not enough coins!',
     'toast.purchased': 'Purchase successful!',
+    'splash.subtitle': 'Colorful Bus Adventure',
+    'splash.step1': 'Starting the engines...',
+    'splash.step2': 'Kids are boarding the bus...',
+    'splash.step3': 'Ready to roll!',
   },
   de: {
     'app.title': 'Bus Loop Rush!',
@@ -175,6 +183,10 @@ const TRANSLATIONS: Record<SupportedLang, Record<string, string>> = {
     'toast.adRewarded': 'Belohnung erhalten!',
     'toast.notEnoughCoins': 'Nicht genug Münzen!',
     'toast.purchased': 'Kauf erfolgreich!',
+    'splash.subtitle': 'Buntes Bus-Abenteuer',
+    'splash.step1': 'Motoren werden gestartet...',
+    'splash.step2': 'Kinder steigen ein...',
+    'splash.step3': 'Los geht’s!',
   },
   es: {
     'app.title': 'Bus Loop Rush!',
@@ -231,6 +243,10 @@ const TRANSLATIONS: Record<SupportedLang, Record<string, string>> = {
     'toast.adRewarded': '¡Recompensa recibida!',
     'toast.notEnoughCoins': '¡Monedas insuficientes!',
     'toast.purchased': '¡Compra completada!',
+    'splash.subtitle': 'Aventura en Autobús',
+    'splash.step1': 'Encendiendo motores...',
+    'splash.step2': '¡Los niños suben al autobús!',
+    'splash.step3': '¡Listos para salir!',
   },
 };
 
