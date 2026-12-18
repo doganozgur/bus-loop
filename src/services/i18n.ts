@@ -67,6 +67,8 @@ const TRANSLATIONS: Record<SupportedLang, Record<string, string>> = {
     'splash.step1': 'Motorlar çalıştırılıyor...',
     'splash.step2': 'Çocuklar otobüse biniyor...',
     'splash.step3': 'Yola çıkıyoruz!',
+    'menu.play': 'OYNA',
+    'menu.home': 'Ana Menü',
   },
   en: {
     'app.title': 'Bus Loop Rush!',
@@ -127,6 +129,8 @@ const TRANSLATIONS: Record<SupportedLang, Record<string, string>> = {
     'splash.step1': 'Starting the engines...',
     'splash.step2': 'Kids are boarding the bus...',
     'splash.step3': 'Ready to roll!',
+    'menu.play': 'PLAY',
+    'menu.home': 'Main Menu',
   },
   de: {
     'app.title': 'Bus Loop Rush!',
@@ -187,6 +191,8 @@ const TRANSLATIONS: Record<SupportedLang, Record<string, string>> = {
     'splash.step1': 'Motoren werden gestartet...',
     'splash.step2': 'Kinder steigen ein...',
     'splash.step3': 'Los geht’s!',
+    'menu.play': 'SPIELEN',
+    'menu.home': 'Hauptmenü',
   },
   es: {
     'app.title': 'Bus Loop Rush!',
@@ -247,6 +253,8 @@ const TRANSLATIONS: Record<SupportedLang, Record<string, string>> = {
     'splash.step1': 'Encendiendo motores...',
     'splash.step2': '¡Los niños suben al autobús!',
     'splash.step3': '¡Listos para salir!',
+    'menu.play': 'JUGAR',
+    'menu.home': 'Menú Principal',
   },
 };
 

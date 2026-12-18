@@ -3,6 +3,7 @@ import {
   ArrowDownUp,
   Coins,
   Crown,
+  Home,
   Lock,
   Play,
   RotateCcw,
@@ -14,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { soundService } from './audio/soundService';
+import { MainMenu } from './components/MainMenu';
 import { SplashScreen } from './components/SplashScreen';
 import { GameEngine } from './engine/gameEngine';
 import {
@@ -188,6 +190,7 @@ export const App: React.FC = () => {
       setWinDoubleClaimed(false);
       setVipMode(false);
       setPhase('playing');
+      setScreen('game');
       setQueueCount(engine ? engine.passengerQueue.length : 0);
       setWaveInfo({
         current: engine ? engine.waveIndex + 1 : 1,
@@ -478,100 +481,120 @@ export const App: React.FC = () => {
         <SplashScreen
           isReady={sceneReady}
           lang={progress.language}
-          onComplete={() => setScreen('game')}
+          onComplete={() => setScreen('menu')}
         />
       )}
 
-      {/* Top HUD: clean minimal level title */}
-      <header className="hud-top">
-        <button
-          className="level-title-clean"
-          onClick={() => setModal('levels')}
-        >
-          {t('hud.level', { n: currentLevelId })}
-        </button>
-      </header>
-
-      {/* VIP Active Banner */}
-      {vipMode && (
-        <div className="vip-banner">
-          <Crown size={18} />
-          <span>{t('hud.vipPrompt')}</span>
-          <button
-            className="vip-cancel-btn"
-            onClick={() => {
-              if (engineRef.current) engineRef.current.vipModeActive = false;
-              sceneRef.current?.setVipModeHighlight(false);
-              setVipMode(false);
-            }}
-          >
-            {t('hud.cancel')}
-          </button>
-        </div>
+      {(screen === 'splash' || screen === 'menu') && (
+        <MainMenu
+          lang={progress.language}
+          currentLevel={currentLevelId}
+          coins={progress.coins}
+          interactive={screen === 'menu'}
+          onPlay={() => {
+            soundService.playBooster();
+            setScreen('game');
+          }}
+          onOpenLevels={() => setModal('levels')}
+          onOpenShop={() => setModal('shop')}
+          onOpenSettings={() => setModal('pause')}
+        />
       )}
 
       {/* Toast Notification */}
       {toast && <div className="toast">{toast}</div>}
 
-      {/* Bottom-Left Restart Button */}
-      <button
-        className="icon-circle-btn corner-action-btn left"
-        aria-label={t('modal.restart')}
-        onClick={() => startLevel(currentLevelId)}
-      >
-        <RotateCcw size={16} strokeWidth={2.8} />
-      </button>
-
-      {/* Bottom Booster Bar */}
-      <nav className="booster-bar">
-        {(['vip', 'arrange', 'jumble'] as BoosterType[]).map((type) => {
-          const unlocked = currentLevelId >= BOOSTER_UNLOCK_LEVELS[type];
-          const count = progress.boosters[type];
-          const isActive = type === 'vip' && vipMode;
-
-          return (
+      {screen === 'game' && (
+        <>
+          {/* Top HUD: clean minimal level title */}
+          <header className="hud-top">
             <button
-              key={type}
-              className={`booster-btn ${type} ${!unlocked ? 'locked' : ''} ${
-                isActive ? 'active' : ''
-              }`}
-              disabled={!unlocked}
-              onClick={() => handleBoosterClick(type)}
+              className="level-title-clean"
+              onClick={() => setModal('levels')}
             >
-              {unlocked ? (
-                <span className={`booster-badge ${count <= 0 ? 'ad' : ''}`}>
-                  {count > 0 ? count : 'AD+'}
-                </span>
-              ) : null}
-
-              {!unlocked ? (
-                <Lock size={14} />
-              ) : type === 'vip' ? (
-                <Crown size={15} />
-              ) : type === 'arrange' ? (
-                <ArrowDownUp size={15} />
-              ) : (
-                <Shuffle size={15} />
-              )}
-
-              <span>
-                {unlocked
-                  ? t(`booster.${type}`)
-                  : t('booster.unlockAt', { n: BOOSTER_UNLOCK_LEVELS[type] })}
-              </span>
+              {t('hud.level', { n: currentLevelId })}
             </button>
-          );
-        })}
-      </nav>
+          </header>
 
-      {/* Bottom-Right Settings Button */}
-      <button
-        className="icon-circle-btn corner-action-btn right"
-        aria-label={t('modal.settings')}
-        onClick={() => setModal('pause')}
-      >
-        <Settings size={17} strokeWidth={2.4} />
-      </button>
+          {/* VIP Active Banner */}
+          {vipMode && (
+            <div className="vip-banner">
+              <Crown size={18} />
+              <span>{t('hud.vipPrompt')}</span>
+              <button
+                className="vip-cancel-btn"
+                onClick={() => {
+                  if (engineRef.current) engineRef.current.vipModeActive = false;
+                  sceneRef.current?.setVipModeHighlight(false);
+                  setVipMode(false);
+                }}
+              >
+                {t('hud.cancel')}
+              </button>
+            </div>
+          )}
+
+          {/* Bottom-Left Restart Button */}
+          <button
+            className="icon-circle-btn corner-action-btn left"
+            aria-label={t('modal.restart')}
+            onClick={() => startLevel(currentLevelId)}
+          >
+            <RotateCcw size={16} strokeWidth={2.8} />
+          </button>
+
+          {/* Bottom Booster Bar */}
+          <nav className="booster-bar">
+            {(['vip', 'arrange', 'jumble'] as BoosterType[]).map((type) => {
+              const unlocked = currentLevelId >= BOOSTER_UNLOCK_LEVELS[type];
+              const count = progress.boosters[type];
+              const isActive = type === 'vip' && vipMode;
+
+              return (
+                <button
+                  key={type}
+                  className={`booster-btn ${type} ${!unlocked ? 'locked' : ''} ${
+                    isActive ? 'active' : ''
+                  }`}
+                  disabled={!unlocked}
+                  onClick={() => handleBoosterClick(type)}
+                >
+                  {unlocked ? (
+                    <span className={`booster-badge ${count <= 0 ? 'ad' : ''}`}>
+                      {count > 0 ? count : 'AD+'}
+                    </span>
+                  ) : null}
+
+                  {!unlocked ? (
+                    <Lock size={14} />
+                  ) : type === 'vip' ? (
+                    <Crown size={15} />
+                  ) : type === 'arrange' ? (
+                    <ArrowDownUp size={15} />
+                  ) : (
+                    <Shuffle size={15} />
+                  )}
+
+                  <span>
+                    {unlocked
+                      ? t(`booster.${type}`)
+                      : t('booster.unlockAt', { n: BOOSTER_UNLOCK_LEVELS[type] })}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Bottom-Right Settings Button */}
+          <button
+            className="icon-circle-btn corner-action-btn right"
+            aria-label={t('modal.settings')}
+            onClick={() => setModal('pause')}
+          >
+            <Settings size={17} strokeWidth={2.4} />
+          </button>
+        </>
+      )}
 
       {/* Pause & Settings Modal */}
       {modal === 'pause' && (
@@ -585,17 +608,19 @@ export const App: React.FC = () => {
             </div>
 
             <div className="stack">
-              <div className="pause-stats">
-                <button className="coin-pill" onClick={() => setModal('shop')}>
-                  <Coins size={14} />
-                  <span>{progress.coins}</span>
-                  <ShoppingBag size={12} />
-                </button>
-                <div className="queue-pill">
-                  {t('hud.passengers')}: {queueCount}
-                  {waveInfo.total > 1 ? ` (${waveInfo.current}/${waveInfo.total})` : ''}
+              {screen === 'game' && (
+                <div className="pause-stats">
+                  <button className="coin-pill" onClick={() => setModal('shop')}>
+                    <Coins size={14} />
+                    <span>{progress.coins}</span>
+                    <ShoppingBag size={12} />
+                  </button>
+                  <div className="queue-pill">
+                    {t('hud.passengers')}: {queueCount}
+                    {waveInfo.total > 1 ? ` (${waveInfo.current}/${waveInfo.total})` : ''}
+                  </div>
                 </div>
-              </div>
+              )}
               <div className="setting-row">
                 <span>{t('settings.sound')}</span>
                 <button
@@ -678,18 +703,33 @@ export const App: React.FC = () => {
                 </select>
               </div>
 
-              <button className="btn-primary" onClick={() => setModal(null)}>
-                <Play size={18} />
-                {t('modal.resume')}
-              </button>
+              {screen === 'game' && (
+                <>
+                  <button className="btn-primary" onClick={() => setModal(null)}>
+                    <Play size={18} />
+                    {t('modal.resume')}
+                  </button>
 
-              <button
-                className="btn-secondary"
-                onClick={() => startLevel(currentLevelId)}
-              >
-                <RotateCcw size={18} />
-                {t('modal.restart')}
-              </button>
+                  <button
+                    className="btn-secondary"
+                    onClick={() => startLevel(currentLevelId)}
+                  >
+                    <RotateCcw size={18} />
+                    {t('modal.restart')}
+                  </button>
+
+                  <button
+                    className="btn-secondary"
+                    onClick={() => {
+                      setModal(null);
+                      setScreen('menu');
+                    }}
+                  >
+                    <Home size={18} />
+                    {t('menu.home')}
+                  </button>
+                </>
+              )}
 
               <button
                 className="btn-secondary"

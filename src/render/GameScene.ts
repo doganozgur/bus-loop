@@ -483,67 +483,85 @@ export class GameScene {
     dockPad.receiveShadow = true;
     this.environmentGroup.add(dockPad);
 
-    // Subtle dashed centerline markings along the lower dock driving road (single InstancedMesh!)
-    const dashMat = new THREE.MeshBasicMaterial({
-      color: 0xcbd5e1,
-      transparent: true,
-      opacity: 0.55,
-    });
-    const dashPositions: number[] = [];
-    for (let dx = -12; dx <= 12; dx += 1.45) {
-      dashPositions.push(dx);
-    }
-    const dashMesh = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(0.72, 0.158, 0.06),
-      dashMat,
-      dashPositions.length
-    );
-    const dashDummy = new THREE.Object3D();
-    dashPositions.forEach((dx, idx) => {
-      dashDummy.position.set(dx, 0.011, DOCK_ROAD_Z);
-      dashDummy.updateMatrix();
-      dashMesh.setMatrixAt(idx, dashDummy.matrix);
-    });
-    dashMesh.instanceMatrix.needsUpdate = true;
-    this.environmentGroup.add(dashMesh);
-
-    // Crisp split top curb with an open central boarding gateway (x ∈ [-1.35, +1.35]) matching reference design
+    // Crisp split top curb with smoothly curved corners into the central boarding gateway (x ∈ [-1.35, +1.35])
     const curbWallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7 });
     const gateHalfW = 1.35;
-    const sideCurbLen = 30.65;
+    const cornerRadius = 0.56;
+    const curbWidth = 0.14;
+    const curbHalfW = curbWidth / 2;
+    const curbZ = DOCK_TOP_Z - 0.02;
+    const sideCurbStart = gateHalfW + cornerRadius;
+    const sideCurbLen = 32 - sideCurbStart;
 
     const topCurbLeft = new THREE.Mesh(
-      new THREE.BoxGeometry(sideCurbLen, 0.17, 0.14),
+      new THREE.BoxGeometry(sideCurbLen, 0.17, curbWidth),
       curbWallMat
     );
-    topCurbLeft.position.set(-(gateHalfW + sideCurbLen / 2), 0.015, DOCK_TOP_Z - 0.02);
+    topCurbLeft.position.set(-(sideCurbStart + sideCurbLen / 2), 0.015, curbZ);
     this.environmentGroup.add(topCurbLeft);
 
     const topCurbRight = new THREE.Mesh(
-      new THREE.BoxGeometry(sideCurbLen, 0.17, 0.14),
+      new THREE.BoxGeometry(sideCurbLen, 0.17, curbWidth),
       curbWallMat
     );
-    topCurbRight.position.set(gateHalfW + sideCurbLen / 2, 0.015, DOCK_TOP_Z - 0.02);
+    topCurbRight.position.set(sideCurbStart + sideCurbLen / 2, 0.015, curbZ);
     this.environmentGroup.add(topCurbRight);
 
     // Seamless flush asphalt boarding passageway meeting dockPad edge-to-edge at DOCK_TOP_Z (same y = 0.080!)
     const gateDepth = 1.1;
     const gatePassage = new THREE.Mesh(
-      new THREE.BoxGeometry(gateHalfW * 2 - 0.06, 0.15, gateDepth),
+      new THREE.BoxGeometry(gateHalfW * 2, 0.15, gateDepth),
       dockAsphaltMat
     );
     gatePassage.position.set(0, 0.005, DOCK_TOP_Z - gateDepth / 2);
     gatePassage.receiveShadow = true;
     this.environmentGroup.add(gatePassage);
 
-    // Short vertical white curb corners framing the open boarding gateway
+    // Curved quarter-circle curb corners & matching concave asphalt fillets framing the boarding gateway
+    const arcSteps = 18;
+    const innerR = cornerRadius - curbHalfW;
+    const outerR = cornerRadius + curbHalfW;
     for (const side of [-1, 1]) {
-      const gateCorner = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, 0.175, 0.56),
-        curbWallMat
-      );
-      gateCorner.position.set(side * gateHalfW, 0.018, DOCK_TOP_Z - 0.24);
-      this.environmentGroup.add(gateCorner);
+      const cx = side * (gateHalfW + cornerRadius);
+      const cz = curbZ - cornerRadius;
+      // Right side (+1): arc sweeps from bottom (pi/2) to left (pi)
+      // Left side (-1): arc sweeps from bottom (pi/2) to right (0)
+      const a0 = Math.PI / 2;
+      const a1 = side === 1 ? Math.PI : 0;
+
+      // 1. Flush curved asphalt fillet filling the inner corner seamlessly (topY = 0.080)
+      const asphaltPts: Vec2[] = [
+        { x: side * gateHalfW, z: DOCK_TOP_Z + 0.04 },
+        { x: cx, z: DOCK_TOP_Z + 0.04 },
+      ];
+      for (let i = 0; i <= arcSteps; i++) {
+        const a = a0 + (a1 - a0) * (i / arcSteps);
+        asphaltPts.push({
+          x: cx + Math.cos(a) * cornerRadius,
+          z: cz + Math.sin(a) * cornerRadius,
+        });
+      }
+      const asphaltFillet = this.createIslandMesh(asphaltPts, 0.15, 0.08, dockAsphaltMat);
+      this.environmentGroup.add(asphaltFillet);
+
+      // 2. Smooth curved white curb ribbon connecting horizontal curb to gateway edge (topY = 0.100)
+      const curbPts: Vec2[] = [];
+      for (let i = 0; i <= arcSteps; i++) {
+        const a = a0 + (a1 - a0) * (i / arcSteps);
+        curbPts.push({
+          x: cx + Math.cos(a) * outerR,
+          z: cz + Math.sin(a) * outerR,
+        });
+      }
+      for (let i = arcSteps; i >= 0; i--) {
+        const a = a0 + (a1 - a0) * (i / arcSteps);
+        curbPts.push({
+          x: cx + Math.cos(a) * innerR,
+          z: cz + Math.sin(a) * innerR,
+        });
+      }
+      const curvedCurb = this.createIslandMesh(curbPts, 0.17, 0.1, curbWallMat);
+      this.environmentGroup.add(curvedCurb);
     }
 
     const roadDivider = new THREE.Mesh(
