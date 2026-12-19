@@ -1,5 +1,6 @@
 import { checkVehicleEscape } from './collision';
 import {
+  BELT_LANES,
   createRng,
   generatePassengerQueueForWaves,
   LOOP_VISIBLE_SLOTS,
@@ -187,6 +188,46 @@ export class GameEngine {
     this.beltSlots[slotIndex] = color;
     this.syncFlatQueue();
     return { color, fromLane: activeLane };
+  }
+
+  /**
+   * Refills all empty gaps in a single 4-abreast belt row (`rowIndex * BELT_LANES .. +3`)
+   * atomically from the front of the active feeder lane so 4-passenger color rows stay intact.
+   */
+  public refillBeltRow(
+    rowIndex: number
+  ): { slotIndex: number; color: GameColor; fromLane: 0 | 1 | 2; laneOffset: number }[] {
+    const startIdx = rowIndex * BELT_LANES;
+    if (startIdx < 0 || startIdx >= this.beltSlots.length) return [];
+    const endIdx = Math.min(startIdx + BELT_LANES, this.beltSlots.length);
+
+    const refilled: {
+      slotIndex: number;
+      color: GameColor;
+      fromLane: 0 | 1 | 2;
+      laneOffset: number;
+    }[] = [];
+
+    for (let slotIdx = startIdx; slotIdx < endIdx; slotIdx++) {
+      if (this.beltSlots[slotIdx] !== null) continue;
+      const activeLane = this.getActiveLaneIndex();
+      if (activeLane === null) break;
+
+      const color = this.lanes[activeLane].shift()!;
+      this.laneConsumed[activeLane] += 1;
+      this.beltSlots[slotIdx] = color;
+      refilled.push({
+        slotIndex: slotIdx,
+        color,
+        fromLane: activeLane,
+        laneOffset: slotIdx - startIdx,
+      });
+    }
+
+    if (refilled.length > 0) {
+      this.syncFlatQueue();
+    }
+    return refilled;
   }
 
   /**
@@ -446,6 +487,124 @@ export class GameEngine {
   }
 
   /**
+   * Attempts to board a full 4-abreast row (up to `BELT_LANES` matching passengers)
+   * atomically into a docked vehicle of the same color.
+   * Because every vehicle capacity (16 / 24 / 40) and every color wave is a multiple of 4,
+   * boarding complete 4-person rows ensures NO 1–2 stray passengers are ever left behind
+   * when a vehicle fills up and departs.
+   */
+  public stepBoardingBatch(
+    preferredSlotOrder?: number[],
+    eligibleSlotsByDock?: Record<number, number[]>
+  ): BoardingEvent[] {
+    if (this.passengerQueue.length === 0) {
+      this.evaluateWinOrStuck();
+      return [];
+    }
+
+    const dockedVehicles = this.vehicles
+      .filter((v) => v.status === 'docked' && v.boardedCount < v.capacity)
+      .sort((a, b) => b.boardedCount - a.boardedCount);
+
+    if (dockedVehicles.length === 0) {
+      this.evaluateWinOrStuck();
+      return [];
+    }
+
+    const boardFromRow = (
+      target: VehicleState,
+      rowIdx: number,
+      dockSlotIdx: number
+    ): BoardingEvent[] => {
+      const startSlot = rowIdx * BELT_LANES;
+      const endSlot = Math.min(startSlot + BELT_LANES, this.beltSlots.length);
+      const matchingSlots: number[] = [];
+      for (let s = startSlot; s < endSlot; s++) {
+        if (this.beltSlots[s] === target.color) {
+          matchingSlots.push(s);
+        }
+      }
+      if (matchingSlots.length === 0) return [];
+
+      const seatsLeft = target.capacity - target.boardedCount;
+      const toBoard = matchingSlots.slice(0, seatsLeft);
+      if (toBoard.length === 0) return [];
+
+      const events: BoardingEvent[] = [];
+      const sourceLane = this.getActiveLaneIndex() ?? 0;
+
+      for (const slotIdx of toBoard) {
+        this.beltSlots[slotIdx] = null;
+        target.boardedCount += 1;
+        const full = target.boardedCount >= target.capacity;
+        if (full) {
+          target.status = 'departing';
+        }
+        events.push({
+          passengerColor: target.color,
+          vehicleId: target.id,
+          dockSlotIndex: dockSlotIdx,
+          vehicleFull: full,
+          sourceLane,
+          beltSlotIndex: slotIdx,
+          boardedCount: target.boardedCount,
+        });
+      }
+
+      this.syncFlatQueue();
+      return events;
+    };
+
+    if (eligibleSlotsByDock) {
+      for (const target of dockedVehicles) {
+        const dockSlotIdx = target.dockSlotIndex;
+        if (dockSlotIdx === null) continue;
+        const candidates = eligibleSlotsByDock[dockSlotIdx];
+        if (!candidates || candidates.length === 0) continue;
+
+        const seenRows = new Set<number>();
+        for (const slotIdx of candidates) {
+          if (this.beltSlots[slotIdx] !== target.color) continue;
+          const rowIdx = Math.floor(slotIdx / BELT_LANES);
+          if (seenRows.has(rowIdx)) continue;
+          seenRows.add(rowIdx);
+
+          const events = boardFromRow(target, rowIdx, dockSlotIdx);
+          if (events.length > 0) {
+            return events;
+          }
+        }
+      }
+
+      this.evaluateWinOrStuck();
+      return [];
+    }
+
+    const order =
+      preferredSlotOrder ?? this.beltSlots.map((_, idx) => idx);
+    const seenRows = new Set<number>();
+
+    for (const slotIdx of order) {
+      const color = this.beltSlots[slotIdx];
+      if (!color) continue;
+      const rowIdx = Math.floor(slotIdx / BELT_LANES);
+      if (seenRows.has(rowIdx)) continue;
+
+      const target = dockedVehicles.find((v) => v.color === color);
+      if (!target) continue;
+      seenRows.add(rowIdx);
+
+      const events = boardFromRow(target, rowIdx, target.dockSlotIndex ?? 0);
+      if (events.length > 0) {
+        return events;
+      }
+    }
+
+    this.evaluateWinOrStuck();
+    return [];
+  }
+
+  /**
    * Called when a full departing vehicle finishes driving away, freeing its dock slot.
    */
   public completeVehicleDeparture(vehicleId: string): void {
@@ -532,6 +691,25 @@ export class GameEngine {
     const prioritySet = new Set(priorityColors.map((r) => r.color));
     const displaced: GameColor[] = [];
     const nextBelt = [...this.beltSlots];
+    const totalRows = Math.floor(nextBelt.length / BELT_LANES);
+
+    // Swap whole 4-passenger rows first so 4-abreast color groups stay intact
+    for (let r = 0; r < totalRows && pulled.length >= BELT_LANES; r++) {
+      const base = r * BELT_LANES;
+      const rowHasPriority =
+        (nextBelt[base] !== null && prioritySet.has(nextBelt[base]!)) ||
+        (nextBelt[base + 1] !== null && prioritySet.has(nextBelt[base + 1]!)) ||
+        (nextBelt[base + 2] !== null && prioritySet.has(nextBelt[base + 2]!)) ||
+        (nextBelt[base + 3] !== null && prioritySet.has(nextBelt[base + 3]!));
+
+      if (!rowHasPriority) {
+        for (let lane = 0; lane < BELT_LANES; lane++) {
+          const cur = nextBelt[base + lane];
+          if (cur !== null) displaced.push(cur);
+          nextBelt[base + lane] = pulled.shift()!;
+        }
+      }
+    }
 
     for (let i = 0; i < nextBelt.length && pulled.length > 0; i++) {
       if (nextBelt[i] === null || !prioritySet.has(nextBelt[i]!)) {

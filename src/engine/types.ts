@@ -190,6 +190,7 @@ export interface BoardingEvent {
   vehicleFull: boolean;
   sourceLane: 0 | 1 | 2;
   beltSlotIndex: number;
+  boardedCount?: number;
 }
 
 export const BOOSTER_UNLOCK_LEVELS: Record<BoosterType, number> = {

@@ -179,8 +179,8 @@ export const App: React.FC = () => {
     if (!engine || !scene || boardingBusyRef.current) return;
 
     const eligibleByDock = scene.getEligibleBeltSlotsByDock();
-    const ev = engine.stepBoarding(undefined, eligibleByDock);
-    if (!ev) {
+    const batch = engine.stepBoardingBatch(undefined, eligibleByDock);
+    if (batch.length === 0) {
       boardingStreakRef.current = 0;
       flushPendingPassengers();
       syncUiFromEngine();
@@ -188,27 +188,41 @@ export const App: React.FC = () => {
     }
 
     boardingBusyRef.current = true;
-    boardingStreakRef.current += 1;
-    pendingPassengersRef.current += 1;
-    soundService.playBoard(boardingStreakRef.current);
+    pendingPassengersRef.current += batch.length;
     scene.syncPassengers(engine);
     setQueueCount(engine.passengerQueue.length);
 
-    // Allow rapid-fire multi-passenger stream into docked vehicles (~22 passengers/sec!)
+    // Rapid one-by-one stream within each atomic 4-passenger row (30ms stagger -> ~33 pax/sec, zero stacking & zero 1–2 stragglers!)
+    const staggerSec = 0.03;
+    const batchCooldownMs = Math.max(60, Math.round(batch.length * staggerSec * 1000));
     setTimeout(() => {
       boardingBusyRef.current = false;
       pumpBoarding();
-    }, 44);
+    }, batchCooldownMs);
 
-    scene.animatePassengerBoarding(ev.passengerColor, ev.dockSlotIndex, ev.beltSlotIndex, () => {
-      const targetVehicle = engine.getVehicle(ev.vehicleId);
-      scene.pulseDockedVehicle(ev.vehicleId, targetVehicle?.boardedCount ?? 0);
+    batch.forEach((ev, idx) => {
+      scene.animatePassengerBoarding(
+        ev.passengerColor,
+        ev.dockSlotIndex,
+        ev.beltSlotIndex,
+        () => {
+          boardingStreakRef.current += 1;
+          soundService.playBoard(boardingStreakRef.current);
+          const targetVehicle = engine.getVehicle(ev.vehicleId);
+          scene.pulseDockedVehicle(
+            ev.vehicleId,
+            ev.boardedCount ?? targetVehicle?.boardedCount ?? 0
+          );
 
-      if (ev.vehicleFull) {
-        flushPendingPassengers();
-        soundService.playDepart();
-        scene.animateVehicleDeparture(ev.vehicleId, ev.dockSlotIndex);
-      }
+          if (ev.vehicleFull) {
+            flushPendingPassengers();
+            soundService.playDepart();
+            scene.animateVehicleDeparture(ev.vehicleId, ev.dockSlotIndex);
+          }
+        },
+        0.14,
+        idx * staggerSec
+      );
     });
   }, [flushPendingPassengers, syncUiFromEngine]);
 

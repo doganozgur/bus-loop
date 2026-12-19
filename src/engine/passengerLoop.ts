@@ -581,12 +581,15 @@ export const BELT_LANE_SPACING = 0.43;
 export const LOOP_VISIBLE_SLOTS = 32 * BELT_LANES;
 
 /**
- * Splits the total passenger queue 50/50 into Left (Lane 0) and Right (Lane 2) side feeders.
+ * Splits the total passenger queue 50/50 into Left (Lane 0) and Right (Lane 2) side feeders,
+ * strictly aligned to 4-passenger row boundaries (`BELT_LANES`) so no 4-person group is ever split!
  */
 export function splitIntoThreeLanes(
   queue: GameColor[]
 ): [GameColor[], GameColor[], GameColor[]] {
-  const half = Math.ceil(queue.length / 2);
+  const totalRows = Math.floor(queue.length / BELT_LANES);
+  const leftRows = Math.ceil(totalRows / 2);
+  const half = leftRows * BELT_LANES;
   const left = queue.slice(0, half);
   const right = queue.slice(half);
   return [left, [], right];

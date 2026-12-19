@@ -406,4 +406,49 @@ describe('Bus Loop Rush Core Engine', () => {
     const autoCycle = LOOP_PATH_VARIANT_IDS.map((_, i) => resolveLoopPathVariant(i + 1, 'auto'));
     expect(autoCycle).toEqual([...LOOP_PATH_VARIANT_IDS]);
   });
+
+  it('boards and refills complete 4-passenger rows atomically with zero 1–2 stragglers left behind', () => {
+    const engine = new GameEngine(getLevelById(1));
+
+    // Left and Right feeders are always exact multiples of 4
+    expect(engine.lanes[0].length % BELT_LANES).toBe(0);
+    expect(engine.lanes[2].length % BELT_LANES).toBe(0);
+
+    // Dock a 16-seat car in slot 1
+    const car = engine.vehicles.find((v) => v.size === 'car')!;
+    car.status = 'docked';
+    car.dockSlotIndex = 1;
+    engine.dockSlots[1].vehicleId = car.id;
+
+    // Place 5 full 4-passenger rows of the car's color (20 passengers total = 16 for the car + 4 remaining)
+    engine.beltSlots = engine.beltSlots.map(() => null);
+    for (let i = 0; i < 20; i++) {
+      engine.beltSlots[i] = car.color;
+    }
+
+    const eligible = { 1: Array.from({ length: 20 }, (_, i) => i) };
+
+    // 4 batches of 4 fill the 16-seat car cleanly
+    for (let step = 0; step < 4; step++) {
+      const batch = engine.stepBoardingBatch(undefined, eligible);
+      expect(batch.length).toBe(BELT_LANES);
+      expect(batch.every((e) => e.vehicleId === car.id)).toBe(true);
+      if (step === 3) {
+        expect(batch[3].vehicleFull).toBe(true);
+      }
+    }
+
+    expect(car.status).toBe('departing');
+    expect(car.boardedCount).toBe(16);
+
+    // Exactly 4 passengers remain together in row 4 (indices 16..19), zero 1–2 stragglers!
+    const remainingOnBelt = engine.beltSlots.filter((c) => c === car.color);
+    expect(remainingOnBelt.length).toBe(4);
+    expect(engine.beltSlots.slice(16, 20)).toEqual([car.color, car.color, car.color, car.color]);
+
+    // Refilling an empty row refills all 4 slots atomically
+    const refilled = engine.refillBeltRow(0);
+    expect(refilled.length).toBe(BELT_LANES);
+    expect(engine.beltSlots.slice(0, 4).every((c) => c !== null)).toBe(true);
+  });
 });

@@ -83,7 +83,12 @@ interface HoppingPassenger {
   start: THREE.Vector3;
   end: THREE.Vector3;
   elapsed: number;
+  delay: number;
   duration: number;
+  started: boolean;
+  beltBaseDistance?: number;
+  beltLane?: number;
+  phaseOffset: number;
   onDone: () => void;
 }
 
@@ -1340,12 +1345,14 @@ export class GameScene {
     color: GameColor,
     dockSlotIndex: number,
     beltSlotIndex: number,
-    onDone: () => void
+    onDone: () => void,
+    duration = 0.14,
+    delay = 0
   ): void {
     const dockPos = getDockSlotPosition(dockSlotIndex);
     const pMesh = createPassengerMesh(color);
 
-    // Launch directly from the exact revolving belt slot where this passenger stood (leaving a visible gap!)
+    // Launch directly from the exact revolving belt slot where this passenger stood
     const vis = this.beltVisuals[beltSlotIndex];
     const startPos = vis
       ? sampleInfinityLoopAt(
@@ -1355,7 +1362,7 @@ export class GameScene {
         ).pos
       : { x: -3.1, z: -2.1 };
 
-    pMesh.position.set(startPos.x, 0.1, startPos.z);
+    pMesh.position.set(startPos.x, 0.06, startPos.z + 0.16);
     this.fxGroup.add(pMesh);
 
     this.activeHops.push({
@@ -1363,7 +1370,12 @@ export class GameScene {
       start: new THREE.Vector3(startPos.x, 0.06, startPos.z + 0.16),
       end: new THREE.Vector3(dockPos.x, 0.06, dockPos.z),
       elapsed: 0,
-      duration: 0.24,
+      delay,
+      duration,
+      started: delay <= 0,
+      beltBaseDistance: vis?.baseDistance,
+      beltLane: vis?.lane,
+      phaseOffset: vis?.phaseOffset ?? 0,
       onDone: () => {
         this.fxGroup.remove(pMesh);
         this.spawnSparks(dockPos.x, 0.85, dockPos.z, COLOR_PALETTE[color].hex, 5);
@@ -1754,16 +1766,16 @@ export class GameScene {
       }
     }
 
-    // 2. Revolving ∞ belt slots move continuously; empty gaps refill ONE BY ONE (left-to-right) when passing under the active top feeder road!
+    // 2. Revolving ∞ belt slots move continuously; empty 4-abreast rows refill atomically when passing under the active feeder road!
     if (this.beltVisuals.length > 0) {
-      this.loopScrollDist += dt * 1.65;
+      this.loopScrollDist += dt * 2.25;
       if (this.feederRefillCooldown > 0) {
         this.feederRefillCooldown = Math.max(0, this.feederRefillCooldown - dt);
       }
       const variant = getLoopPathVariant(this.loopVariantId);
       const feederEntries = variant.feederJunctions;
       let anyRefilled = false;
-      let bestGap: { slot: BeltSlotVisual; dist: number } | null = null;
+      let bestEmptyRow: { rowIdx: number; dist: number } | null = null;
 
       for (const b of this.beltVisuals) {
         const { pos, centerPos, tangent } = sampleInfinityLoopAt(
@@ -1805,34 +1817,38 @@ export class GameScene {
           this.activeLaneIndex !== null &&
           this.feederRefillCooldown <= 0
         ) {
-          // Find the single empty gap closest to the active feeder mouth (strictly 1 passenger per tick!)
+          // Find the empty 4-abreast row closest to the active feeder mouth
           const entry = feederEntries[this.activeLaneIndex];
           const d = Math.hypot(centerPos.x - entry.x, centerPos.z - entry.z);
-          if (d < 0.78 && (!bestGap || d < bestGap.dist)) {
-            bestGap = { slot: b, dist: d };
+          if (d < 0.88 && (!bestEmptyRow || d < bestEmptyRow.dist)) {
+            bestEmptyRow = { rowIdx: Math.floor(b.slotIndex / BELT_LANES), dist: d };
           }
         }
       }
 
-      if (bestGap && this.engineRef && this.activeLaneIndex !== null) {
+      if (bestEmptyRow && this.engineRef && this.activeLaneIndex !== null) {
         const laneIdx = this.activeLaneIndex;
         const entry = feederEntries[laneIdx];
-        const frontBeforePop = this.managedLanes[laneIdx][0];
-        const refilled = this.engineRef.refillBeltSlot(bestGap.slot.slotIndex);
-        if (refilled) {
-          anyRefilled = true;
-          // If the full 4-passenger front row just cleared, give a brief pause so the next row visibly glides forward first
-          const rowJustCleared = this.engineRef.laneConsumed[refilled.fromLane] % 4 === 0;
-          this.feederRefillCooldown = rowJustCleared ? 0.24 : 0.12;
+        const frontStarts = this.managedLanes[laneIdx]
+          .slice(0, BELT_LANES)
+          .map((m) => ({ x: m.mesh.position.x, z: m.mesh.position.z }));
 
-          const startX = frontBeforePop ? frontBeforePop.mesh.position.x : entry.x;
-          const startZ = frontBeforePop ? frontBeforePop.mesh.position.z : entry.z;
-          bestGap.slot.entryAnim = {
-            startX,
-            startZ,
-            elapsed: 0,
-            duration: 0.25,
-          };
+        const refilledRow = this.engineRef.refillBeltRow(bestEmptyRow.rowIdx);
+        if (refilledRow.length > 0) {
+          anyRefilled = true;
+          this.feederRefillCooldown = 0.13;
+
+          refilledRow.forEach((item, idx) => {
+            const vis = this.beltVisuals[item.slotIndex];
+            if (!vis) return;
+            const startPt = frontStarts[idx] ?? entry;
+            vis.entryAnim = {
+              startX: startPt.x,
+              startZ: startPt.z,
+              elapsed: 0,
+              duration: 0.18,
+            };
+          });
         }
       }
 
@@ -1995,7 +2011,30 @@ export class GameScene {
     for (let i = this.activeHops.length - 1; i >= 0; i--) {
       const h = this.activeHops[i];
       h.elapsed += dt;
-      const t = Math.min(h.elapsed / h.duration, 1);
+
+      if (h.elapsed < h.delay) {
+        // Stay seamlessly on the moving belt until this passenger's rapid one-by-one peel-off turn
+        if (h.beltBaseDistance !== undefined && h.beltLane !== undefined) {
+          const { pos, tangent } = sampleInfinityLoopAt(
+            h.beltBaseDistance + this.loopScrollDist,
+            h.beltLane,
+            this.loopVariantId
+          );
+          const runPhase = this.elapsedTotal * 15 + h.phaseOffset;
+          h.mesh.position.set(pos.x, 0.04 + Math.abs(Math.sin(runPhase)) * 0.018, pos.z + 0.16);
+          h.mesh.rotation.y = Math.atan2(tangent.x, tangent.z);
+          h.mesh.rotation.z = Math.sin(runPhase) * 0.025;
+          animatePassengerLimbs(h.mesh, runPhase, true);
+        }
+        continue;
+      }
+
+      if (!h.started) {
+        h.started = true;
+        h.start.copy(h.mesh.position);
+      }
+
+      const t = Math.min((h.elapsed - h.delay) / h.duration, 1);
       h.mesh.position.lerpVectors(h.start, h.end, t);
       const runPhase = this.elapsedTotal * 19 + i * 1.3;
       h.mesh.position.y = 0.05 + Math.abs(Math.sin(runPhase)) * 0.02;
