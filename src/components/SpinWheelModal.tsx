@@ -404,10 +404,10 @@ export const SpinWheelModal: React.FC<SpinWheelModalProps> = ({
                           fontWeight="800"
                         >
                           {reward.isJackpot
-                            ? 'JACKPOT'
+                            ? translate(lang, 'wheel.sliceJackpot')
                             : isCoin
-                              ? 'GOLD'
-                              : 'BOOST'}
+                              ? translate(lang, 'wheel.sliceGold')
+                              : translate(lang, 'wheel.sliceBoost')}
                         </text>
                       </g>
                     </g>

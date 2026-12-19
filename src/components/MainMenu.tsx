@@ -194,24 +194,16 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
       {/* Main Content Area by Active Tab */}
       {activeTab === 'home' && (
-        <>
-          <div className="menu-header">
-            <h1 className="splash-logo">
-              <span className="splash-logo-main">{translate(lang, 'app.title')}</span>
-            </h1>
-          </div>
-
-          <div className="menu-actions">
-            <button className="menu-play-btn" onClick={handlePlayClick}>
-              <span className="menu-play-row">
-                <Play size={20} fill="currentColor" strokeWidth={2.2} />
-                <span className="menu-play-label">
-                  {translate(lang, 'hud.level', { n: currentLevel })}
-                </span>
+        <div className="menu-actions">
+          <button className="menu-play-btn" onClick={handlePlayClick}>
+            <span className="menu-play-row">
+              <Play size={20} fill="currentColor" strokeWidth={2.2} />
+              <span className="menu-play-label">
+                {translate(lang, 'hud.level', { n: currentLevel })}
               </span>
-            </button>
-          </div>
-        </>
+            </span>
+          </button>
+        </div>
       )}
 
       {activeTab === 'shop' && (

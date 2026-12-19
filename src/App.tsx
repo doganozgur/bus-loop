@@ -39,7 +39,9 @@ import { getLevelById, getTargetPassengersForLevel, MAX_LEVEL } from './levels/l
 import { GameScene } from './render/GameScene';
 import {
   LANGUAGE_LABELS,
-  SupportedLang,
+  LanguagePreference,
+  resolveLanguage,
+  SUPPORTED_LANGS,
   translate,
 } from './services/i18n';
 import {
@@ -102,10 +104,18 @@ export const App: React.FC = () => {
   const progressRef = useRef(progress);
   progressRef.current = progress;
 
+  const effectiveLang = resolveLanguage(progress.language);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.title = translate(effectiveLang, 'app.title');
+    document.documentElement.lang = effectiveLang;
+  }, [effectiveLang]);
+
   const t = useCallback(
     (key: string, params?: Record<string, string | number>) =>
-      translate(progress.language, key, params),
-    [progress.language]
+      translate(effectiveLang, key, params),
+    [effectiveLang]
   );
 
   const showToast = useCallback((msg: string) => {
@@ -518,7 +528,9 @@ export const App: React.FC = () => {
           lastFreeSpinDate: usedFreeSpin ? todayKey : p.lastFreeSpinDate,
         };
       });
-      showToast(formatWheelRewardLabel(progressRef.current.language, reward));
+      showToast(
+        formatWheelRewardLabel(resolveLanguage(progressRef.current.language), reward)
+      );
     },
     [persistProgress, showToast]
   );
@@ -554,14 +566,14 @@ export const App: React.FC = () => {
       {screen === 'splash' && (
         <SplashScreen
           isReady={sceneReady}
-          lang={progress.language}
+          lang={effectiveLang}
           onComplete={() => setScreen('menu')}
         />
       )}
 
       {(screen === 'splash' || screen === 'menu') && (
         <MainMenu
-          lang={progress.language}
+          lang={effectiveLang}
           currentLevel={currentLevelId}
           highestLevel={progress.highestLevel}
           coins={progress.coins}
@@ -643,7 +655,7 @@ export const App: React.FC = () => {
                 >
                   {unlocked ? (
                     <span className={`booster-badge ${count <= 0 ? 'ad' : ''}`}>
-                      {count > 0 ? count : 'AD+'}
+                      {count > 0 ? count : t('booster.adBadge')}
                     </span>
                   ) : null}
 
@@ -681,7 +693,10 @@ export const App: React.FC = () => {
       {/* Pause & Settings Modal */}
       {modal === 'pause' && (
         <div className="modal-backdrop" onClick={() => setModal(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="modal-card settings-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-header">
               <h2 className="modal-title">{t('modal.settings')}</h2>
               <button className="modal-close" onClick={() => setModal(null)}>
@@ -713,7 +728,7 @@ export const App: React.FC = () => {
                     persistProgress((p) => ({ ...p, soundEnabled: next }));
                   }}
                 >
-                  {progress.soundEnabled ? 'ON' : 'OFF'}
+                  {progress.soundEnabled ? t('settings.on') : t('settings.off')}
                 </button>
               </div>
 
@@ -727,7 +742,7 @@ export const App: React.FC = () => {
                     persistProgress((p) => ({ ...p, hapticsEnabled: next }));
                   }}
                 >
-                  {progress.hapticsEnabled ? 'ON' : 'OFF'}
+                  {progress.hapticsEnabled ? t('settings.on') : t('settings.off')}
                 </button>
               </div>
 
@@ -737,7 +752,7 @@ export const App: React.FC = () => {
                   className={`toggle-pill ${progress.colorblindMode ? 'on' : 'off'}`}
                   onClick={handleToggleColorblind}
                 >
-                  {progress.colorblindMode ? 'ON' : 'OFF'}
+                  {progress.colorblindMode ? t('settings.on') : t('settings.off')}
                 </button>
               </div>
 
@@ -773,11 +788,12 @@ export const App: React.FC = () => {
                   onChange={(e) =>
                     persistProgress((p) => ({
                       ...p,
-                      language: e.target.value as SupportedLang,
+                      language: e.target.value as LanguagePreference,
                     }))
                   }
                 >
-                  {(Object.keys(LANGUAGE_LABELS) as SupportedLang[]).map((code) => (
+                  <option value="auto">{t('settings.languageAuto')}</option>
+                  {SUPPORTED_LANGS.map((code) => (
                     <option key={code} value={code}>
                       {LANGUAGE_LABELS[code]}
                     </option>
@@ -975,7 +991,7 @@ export const App: React.FC = () => {
       {/* Profile Modal */}
       {modal === 'profile' && (
         <ProfileModal
-          lang={progress.language}
+          lang={effectiveLang}
           playerName={progress.playerName}
           avatarId={progress.avatarId}
           firstPlayedDate={progress.firstPlayedDate}
@@ -989,7 +1005,7 @@ export const App: React.FC = () => {
       {/* Lucky Spin Wheel Modal */}
       {modal === 'wheel' && (
         <SpinWheelModal
-          lang={progress.language}
+          lang={effectiveLang}
           hasFreeSpin={hasFreeSpin}
           onClose={() => setModal(null)}
           onRequestAdSpin={() => monetizationService.showRewardedAd()}

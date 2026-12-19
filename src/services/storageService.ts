@@ -1,7 +1,12 @@
 import { Preferences } from '@capacitor/preferences';
 import { DEFAULT_LOOP_VARIANT, LOOP_PATH_VARIANTS } from '../engine/passengerLoop';
 import { BoosterType, LoopVariantPreference } from '../engine/types';
-import { detectDeviceLanguage, SupportedLang } from './i18n';
+import {
+  isSupportedLang,
+  LanguagePreference,
+  resolveLanguage,
+  translate,
+} from './i18n';
 
 export interface PlayerProgress {
   currentLevel: number;
@@ -13,7 +18,7 @@ export interface PlayerProgress {
   hapticsEnabled: boolean;
   colorblindMode: boolean;
   loopVariant: LoopVariantPreference;
-  language: SupportedLang;
+  language: LanguagePreference;
   levelsCompletedSinceAd: number;
   lastFreeSpinDate: string | null;
   playerName: string;
@@ -43,10 +48,10 @@ export function getDefaultProgress(): PlayerProgress {
     hapticsEnabled: true,
     colorblindMode: false,
     loopVariant: DEFAULT_LOOP_VARIANT,
-    language: detectDeviceLanguage(),
+    language: 'auto',
     levelsCompletedSinceAd: 0,
     lastFreeSpinDate: null,
-    playerName: 'Kaptan',
+    playerName: translate(resolveLanguage('auto'), 'profile.defaultName'),
     avatarId: 'fox',
     firstPlayedDate: getLocalDateKey(),
     totalPassengersCollected: 0,
@@ -63,10 +68,14 @@ export async function loadProgress(): Promise<PlayerProgress> {
       rawVariant === 'auto' || (rawVariant && rawVariant in LOOP_PATH_VARIANTS)
         ? rawVariant
         : DEFAULT_LOOP_VARIANT;
+    const rawLang = parsed.language;
+    const validLanguage: LanguagePreference =
+      rawLang === 'auto' || isSupportedLang(rawLang) ? rawLang : 'auto';
     return {
       ...getDefaultProgress(),
       ...parsed,
       loopVariant: validLoopVariant,
+      language: validLanguage,
       boosters: {
         ...getDefaultProgress().boosters,
         ...(parsed.boosters ?? {}),

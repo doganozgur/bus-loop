@@ -114,7 +114,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const daysPlayed = computeDaysPlayed(firstPlayedDate);
 
   const commitName = () => {
-    const cleaned = draftName.trim().slice(0, 16) || 'Kaptan';
+    const cleaned =
+      draftName.trim().slice(0, 16) || translate(lang, 'profile.defaultName');
     setDraftName(cleaned);
     setEditingName(false);
     onUpdateProfile(cleaned, selectedAvatar);

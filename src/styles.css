@@ -654,7 +654,7 @@ body,
 .splash-header {
   position: relative;
   z-index: 3;
-  margin-top: max(var(--safe-top), 24px);
+  margin-top: calc(max(var(--safe-top), 24px) + 58px);
   padding: 0 20px;
   text-align: center;
   animation: splash-title-pop 0.7s cubic-bezier(0.22, 1.25, 0.36, 1) both;
@@ -911,6 +911,7 @@ body,
   position: relative;
   z-index: 3;
   width: min(215px, calc(100% - 80px));
+  margin-top: auto;
   margin-bottom: 36px;
   display: flex;
   flex-direction: column;
@@ -995,7 +996,7 @@ body,
   gap: 8px;
   text-shadow:
     0 2px 0 #1e3a8a,
-    0 4px 8px rgba(15, 23, 42, 0.45);
+    0 3px 6px rgba(15, 23, 42, 0.45);
 }
 
 .menu-play-row svg {
@@ -1004,9 +1005,8 @@ body,
 
 .menu-play-label {
   font-size: 21px;
-  font-weight: 900;
-  letter-spacing: 0.03em;
-  -webkit-text-stroke: 0.6px #1e3a8a;
+  font-weight: 800;
+  letter-spacing: 0.015em;
 }
 
 .menu-play-level {
@@ -1503,7 +1503,7 @@ body,
 }
 
 /* =========================================================
-   Menu Bottom 3-Tab Navigation Bar (Vibrant Blue Toy Dock)
+   Menu Bottom 3-Tab Navigation Bar (Ocean Cerulean Toy Dock)
    ========================================================= */
 .menu-bottom-nav {
   position: relative;
@@ -1512,10 +1512,10 @@ body,
   margin-bottom: 0;
   padding: 0 0 max(var(--safe-bottom), 4px);
   border: none;
-  border-top: 3px solid #93c5fd;
+  border-top: 3px solid #fde047;
   border-radius: 0;
-  background: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 100%);
-  box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.32);
+  background: linear-gradient(180deg, #2b6cb0 0%, #1a3f78 100%);
+  box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.34);
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   overflow: visible;
@@ -1535,7 +1535,7 @@ body,
   color: #ffffff;
   font-family: var(--font-ui);
   text-shadow:
-    0 2px 0 #1e3a8a,
+    0 2px 0 #132c57,
     0 3px 6px rgba(15, 23, 42, 0.55);
   cursor: pointer;
   transition: background 0.18s ease, color 0.18s ease, transform 0.14s ease;
@@ -1548,7 +1548,7 @@ body,
   top: 14px;
   bottom: 14px;
   width: 1.5px;
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.18);
   pointer-events: none;
 }
 
@@ -1561,11 +1561,11 @@ body,
   padding-top: 4px;
   border-top-left-radius: 18px;
   border-top-right-radius: 18px;
-  background: linear-gradient(180deg, #60a5fa 0%, #2563eb 100%);
+  background: linear-gradient(180deg, #4db8f0 0%, #2480c9 100%);
   color: #ffffff;
   box-shadow:
-    inset 0 3px 0 rgba(255, 255, 255, 0.65),
-    0 -4px 14px rgba(15, 23, 42, 0.22);
+    inset 0 3px 0 rgba(255, 255, 255, 0.55),
+    0 -4px 14px rgba(15, 23, 42, 0.24);
 }
 
 .menu-nav-item.active::before,
@@ -1848,13 +1848,22 @@ body,
 }
 
 /* =========================================================
-   Profile Popup Modal (Calm Sage-Cream Theme)
+   Profile & Settings Popup Modals (Warm Honey-Cream Theme)
    ========================================================= */
+.profile-modal-card,
+.settings-modal-card {
+  background: linear-gradient(180deg, #fef7dc 0%, #f6e4b3 100%);
+  border: 2.5px solid #e2c77d;
+  box-shadow: 0 20px 44px rgba(15, 23, 42, 0.34);
+}
+
 .profile-modal-card {
   max-width: 380px;
-  background: linear-gradient(180deg, #f6f8f3 0%, #e4ece4 100%);
-  border: 2px solid #cbd8cc;
-  box-shadow: 0 20px 44px rgba(15, 23, 42, 0.34);
+}
+
+.settings-modal-card .setting-row {
+  background: rgba(255, 253, 244, 0.78);
+  border: 1.5px solid #e7d5a1;
 }
 
 .profile-back-btn {
@@ -1914,8 +1923,8 @@ body,
   gap: 7px;
   padding: 7px 16px;
   border-radius: 14px;
-  border: 1.5px solid #cbd8cc;
-  background: rgba(255, 255, 255, 0.78);
+  border: 1.5px solid #e2c985;
+  background: rgba(255, 253, 244, 0.85);
   color: #1e293b;
   font-family: var(--font-ui);
   font-size: 17px;
@@ -1973,8 +1982,8 @@ body,
   gap: 6px;
   padding: 10px 6px 8px;
   border-radius: 16px;
-  border: 2px solid #d5e0d6;
-  background: rgba(255, 255, 255, 0.76);
+  border: 2px solid #e5d29c;
+  background: rgba(255, 253, 244, 0.82);
   font-family: var(--font-ui);
   cursor: pointer;
   transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
@@ -2030,8 +2039,8 @@ body,
   text-align: center;
   padding: 12px 6px;
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.78);
-  border: 1.5px solid #d5e0d6;
+  background: rgba(255, 253, 244, 0.82);
+  border: 1.5px solid #e5d29c;
   gap: 5px;
 }
 
