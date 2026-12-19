@@ -16,6 +16,12 @@ import {
 } from 'lucide-react';
 import { soundService } from './audio/soundService';
 import { MainMenu } from './components/MainMenu';
+import { ProfileModal } from './components/ProfileModal';
+import {
+  formatWheelRewardLabel,
+  SpinWheelModal,
+  WheelReward,
+} from './components/SpinWheelModal';
 import { SplashScreen } from './components/SplashScreen';
 import { GameEngine } from './engine/gameEngine';
 import {
@@ -41,6 +47,7 @@ import {
   monetizationService,
   SHOP_CATALOG,
 } from './services/monetizationService';
+import { leaderboardService } from './services/leaderboardService';
 import {
   getDefaultProgress,
   loadProgress,
@@ -55,11 +62,21 @@ type ActiveModal =
   | 'pause'
   | 'shop'
   | 'levels'
+  | 'wheel'
+  | 'profile'
   | 'unlock_slot'
   | 'win'
   | 'stuck';
 
 const SLOT_UNLOCK_COIN_COST = 100;
+
+function getTodayDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 export const App: React.FC = () => {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -67,6 +84,7 @@ export const App: React.FC = () => {
   const engineRef = useRef<GameEngine | null>(null);
   const boardingBusyRef = useRef(false);
   const boardingStreakRef = useRef(0);
+  const pendingPassengersRef = useRef(0);
 
   const [progress, setProgress] = useState<PlayerProgress>(getDefaultProgress);
   const [loaded, setLoaded] = useState(false);
@@ -105,6 +123,16 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const flushPendingPassengers = useCallback(() => {
+    const delta = pendingPassengersRef.current;
+    if (delta <= 0) return;
+    pendingPassengersRef.current = 0;
+    persistProgress((p) => ({
+      ...p,
+      totalPassengersCollected: p.totalPassengersCollected + delta,
+    }));
+  }, [persistProgress]);
+
   const syncUiFromEngine = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -114,20 +142,26 @@ export const App: React.FC = () => {
     setPhase(engine.phase);
 
     if (engine.phase === 'won') {
+      flushPendingPassengers();
       soundService.playWin();
       setWinDoubleClaimed(false);
       setModal('win');
       const reward = engine.level.rewardCoins;
-      persistProgress((p) => ({
-        ...p,
-        coins: p.coins + reward,
-        highestLevel: Math.max(p.highestLevel, Math.min(engine.level.id + 1, MAX_LEVEL)),
-        levelsCompletedSinceAd: p.levelsCompletedSinceAd + 1,
-      }));
+      persistProgress((p) => {
+        const nextHighest = Math.max(p.highestLevel, Math.min(engine.level.id + 1, MAX_LEVEL));
+        leaderboardService.submitScore(nextHighest, p.totalPassengersCollected);
+        return {
+          ...p,
+          coins: p.coins + reward,
+          highestLevel: nextHighest,
+          levelsCompletedSinceAd: p.levelsCompletedSinceAd + 1,
+        };
+      });
     } else if (engine.phase === 'stuck') {
+      flushPendingPassengers();
       setModal('stuck');
     }
-  }, [persistProgress]);
+  }, [flushPendingPassengers, persistProgress]);
 
   const pumpBoarding = useCallback(() => {
     const engine = engineRef.current;
@@ -138,12 +172,14 @@ export const App: React.FC = () => {
     const ev = engine.stepBoarding(undefined, eligibleByDock);
     if (!ev) {
       boardingStreakRef.current = 0;
+      flushPendingPassengers();
       syncUiFromEngine();
       return;
     }
 
     boardingBusyRef.current = true;
     boardingStreakRef.current += 1;
+    pendingPassengersRef.current += 1;
     soundService.playBoard(boardingStreakRef.current);
     scene.syncPassengers(engine);
     setQueueCount(engine.passengerQueue.length);
@@ -159,11 +195,12 @@ export const App: React.FC = () => {
       scene.pulseDockedVehicle(ev.vehicleId, targetVehicle?.boardedCount ?? 0);
 
       if (ev.vehicleFull) {
+        flushPendingPassengers();
         soundService.playDepart();
         scene.animateVehicleDeparture(ev.vehicleId, ev.dockSlotIndex);
       }
     });
-  }, [syncUiFromEngine]);
+  }, [flushPendingPassengers, syncUiFromEngine]);
 
   const startLevel = useCallback(
     (levelId: number) => {
@@ -462,6 +499,43 @@ export const App: React.FC = () => {
     showToast(t('toast.adRewarded'));
   };
 
+  const handleWheelReward = useCallback(
+    (reward: WheelReward, usedFreeSpin: boolean) => {
+      const todayKey = getTodayDateKey();
+      persistProgress((p) => {
+        const nextBoosters = {
+          vip: p.boosters.vip + (reward.boosters?.vip ?? 0),
+          arrange: p.boosters.arrange + (reward.boosters?.arrange ?? 0),
+          jumble: p.boosters.jumble + (reward.boosters?.jumble ?? 0),
+        };
+        if (engineRef.current) {
+          engineRef.current.boosters = { ...nextBoosters };
+        }
+        return {
+          ...p,
+          coins: p.coins + (reward.coins ?? 0),
+          boosters: nextBoosters,
+          lastFreeSpinDate: usedFreeSpin ? todayKey : p.lastFreeSpinDate,
+        };
+      });
+      showToast(formatWheelRewardLabel(progressRef.current.language, reward));
+    },
+    [persistProgress, showToast]
+  );
+
+  const handleUpdateProfile = useCallback(
+    (playerName: string, avatarId: string) => {
+      persistProgress((p) => ({
+        ...p,
+        playerName,
+        avatarId,
+      }));
+    },
+    [persistProgress]
+  );
+
+  const hasFreeSpin = progress.lastFreeSpinDate !== getTodayDateKey();
+
   const handleToggleColorblind = () => {
     const next = !progress.colorblindMode;
     persistProgress((p) => ({ ...p, colorblindMode: next }));
@@ -489,15 +563,23 @@ export const App: React.FC = () => {
         <MainMenu
           lang={progress.language}
           currentLevel={currentLevelId}
+          highestLevel={progress.highestLevel}
           coins={progress.coins}
+          adsRemoved={progress.adsRemoved}
+          playerName={progress.playerName}
+          avatarId={progress.avatarId}
+          totalPassengersCollected={progress.totalPassengersCollected}
+          hasFreeSpin={hasFreeSpin}
           interactive={screen === 'menu'}
           onPlay={() => {
             soundService.playBooster();
             setScreen('game');
           }}
-          onOpenLevels={() => setModal('levels')}
-          onOpenShop={() => setModal('shop')}
+          onOpenWheel={() => setModal('wheel')}
+          onOpenProfile={() => setModal('profile')}
           onOpenSettings={() => setModal('pause')}
+          onFreeCoinsAd={handleFreeCoinsAd}
+          onPurchase={handlePurchase}
         />
       )}
 
@@ -721,6 +803,7 @@ export const App: React.FC = () => {
                   <button
                     className="btn-secondary"
                     onClick={() => {
+                      flushPendingPassengers();
                       setModal(null);
                       setScreen('menu');
                     }}
@@ -887,6 +970,31 @@ export const App: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Profile Modal */}
+      {modal === 'profile' && (
+        <ProfileModal
+          lang={progress.language}
+          playerName={progress.playerName}
+          avatarId={progress.avatarId}
+          firstPlayedDate={progress.firstPlayedDate}
+          totalPassengersCollected={progress.totalPassengersCollected}
+          currentLevel={currentLevelId}
+          onUpdateProfile={handleUpdateProfile}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {/* Lucky Spin Wheel Modal */}
+      {modal === 'wheel' && (
+        <SpinWheelModal
+          lang={progress.language}
+          hasFreeSpin={hasFreeSpin}
+          onClose={() => setModal(null)}
+          onRequestAdSpin={() => monetizationService.showRewardedAd()}
+          onRewardWon={handleWheelReward}
+        />
       )}
 
       {/* Level Selector Modal */}

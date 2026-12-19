@@ -15,6 +15,19 @@ export interface PlayerProgress {
   loopVariant: LoopVariantPreference;
   language: SupportedLang;
   levelsCompletedSinceAd: number;
+  lastFreeSpinDate: string | null;
+  playerName: string;
+  avatarId: string;
+  firstPlayedDate: string;
+  totalPassengersCollected: number;
+}
+
+function getLocalDateKey(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 const STORAGE_KEY = 'bus_loop_rush_save_v2';
@@ -32,6 +45,11 @@ export function getDefaultProgress(): PlayerProgress {
     loopVariant: DEFAULT_LOOP_VARIANT,
     language: detectDeviceLanguage(),
     levelsCompletedSinceAd: 0,
+    lastFreeSpinDate: null,
+    playerName: 'Kaptan',
+    avatarId: 'fox',
+    firstPlayedDate: getLocalDateKey(),
+    totalPassengersCollected: 0,
   };
 }
 

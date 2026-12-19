@@ -81,6 +81,11 @@ class SoundService {
     this.hapticNotification(NotificationType.Success);
   }
 
+  public playWheelTick(): void {
+    this.playTone(760, 0.032, 'triangle', 0.08, 420);
+    this.hapticImpact(ImpactStyle.Light);
+  }
+
   private hapticImpact(style: ImpactStyle): void {
     if (!this.hapticsEnabled || !Capacitor.isNativePlatform()) return;
     Haptics.impact({ style }).catch(() => {});
